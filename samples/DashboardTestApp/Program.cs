@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using TickerQ.Dashboard.DependencyInjection;
 using TickerQ.DependencyInjection;
+using TickerQ.Scripting.DependencyInjection;
 using TickerQ.EntityFrameworkCore.DbContextFactory;
 using TickerQ.EntityFrameworkCore.DependencyInjection;
 using TickerQ.Utilities;
@@ -97,6 +98,13 @@ builder.Services.AddTickerQ(options =>
                 .AutoFix(maxPerCheck: 5));
     });
 
+    // Dashboard scripts: JavaScript functions written, tested and published on the dashboard's Scripts page.
+    // They are stored in the TickerQScripts table and scheduled like any other function under "Scripts.".
+    options.AddScripting(scripting =>
+    {
+        scripting.HttpAllowedHosts.Add("httpbin.org"); // lets scripts call ctx.http.fetch('https://httpbin.org/...')
+    });
+
     // Seed a couple of one-off time tickers on startup. Each key is created once,
     // so restarting the app does not duplicate them. Cron tickers are seeded
     // automatically from the [TickerFunction] cron expressions on SampleJobs below.
@@ -127,6 +135,8 @@ builder.Services.AddTickerQ(options =>
         // relative to the dashboard base path — favicon.svg ships in dist,
         // so this works offline.
         dash.SetTitle("Acme Jobs — Local Test");
+        // Scripts run inside the application, so editing them is a separate, explicit permission.
+        dash.AllowScriptManagement(_ => true);
         dash.SetLogoUrl("favicon.svg");
         dash.SetTimeZone(TimeZoneInfo.FindSystemTimeZoneById("Europe/Tirane"));
 

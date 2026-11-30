@@ -1,3 +1,6 @@
+import { WorkerRunHistory } from "@/components/cron/WorkerRunHistory";
+import { useFunctionText } from "@/lib/function-presentation";
+import { ChainWorkerOrigins, FunctionLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "@/components/cron/ExecutionStatus";
 import { SeededCronBadge } from "@/components/cron/SeededCronBadge";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -20,11 +23,13 @@ import { encodeRequestPayload } from "@/lib/request-payload";
 import { canViewOccurrenceChain } from "@/lib/cron/cron-chain";
 import { isChainActive } from "@/lib/cron/chain-summary";
 import { findDuplicateTemplateName } from "@/lib/cron/saved-definitions";
+import { JobRequestDialog } from "@/components/cron/JobRequestDialog";
+import type { JobRequestTarget } from "@/services/dashboard-api";
 import { ConfirmDialog } from "@/components/cron/ConfirmDialog";
 import { SaveDefinitionDialog } from "@/components/cron/SaveDefinitionDialog";
 import { CancelTickerButton } from "@/components/cron/CancelTickerButton";
 import { ResizableSidePanel } from "@/components/cron/ResizableSidePanel";
-import { PayloadPreview } from "@/components/cron/PayloadPreview";
+import { PayloadPreview, ResultPreview } from "@/components/cron/PayloadPreview";
 import { LogsPanel } from "@/components/cron/LogsPanel";
 import { ChainLogsPanel } from "@/components/cron/ChainLogsPanel";
 import { LockHolderValue } from "@/components/cron/LockHolderValue";
@@ -60,6 +65,7 @@ export default function CronTickerDetailPage() {
 }
 
 function CronTickerDetail({ id }: { id: string }) {
+  const display = useFunctionText();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const occurrenceId = searchParams.get("occurrence");
@@ -174,10 +180,10 @@ function CronTickerDetail({ id }: { id: string }) {
     }
   }
 
-  async function handleRerunOccurrence() {
+  async function handleRerunOccurrence(target: JobRequestTarget) {
     if (!rerunOccurrence) return;
     try {
-      await rerunOccMutation.mutateAsync(rerunOccurrence.id);
+      await rerunOccMutation.mutateAsync(target);
       toast.success(
         rerunOccurrence.chainRootId ? "Occurrence chain re-run started" : "Occurrence re-run started",
         { description: "The existing occurrence ID is being reused." }
@@ -268,12 +274,15 @@ function CronTickerDetail({ id }: { id: string }) {
       {
         id: "type",
         header: "Type",
-        cell: ({ row }) => <ChainTypeBadge
+        cell: ({ row }) => <span className="inline-flex items-center gap-1.5">
+          <ChainTypeBadge
             isChain={canViewOccurrenceChain(cron, row.original)}
             onClick={canViewOccurrenceChain(cron, row.original)
               ? () => navigate(`/cron-tickers/${id}/occurrences/${row.original.id}/flowchart`)
               : undefined}
-          />,
+          />
+          {!!row.original.chainWorkerFunctions?.length && <ChainWorkerOrigins functions={row.original.chainWorkerFunctions} />}
+        </span>,
       },
       {
         accessorKey: "status",
@@ -381,7 +390,7 @@ function CronTickerDetail({ id }: { id: string }) {
         </Button>
         <div className="h-4 w-px bg-border" />
         <div className="flex flex-col">
-          <span className="font-mono text-sm font-semibold">{bare}</span>
+          <span className="font-mono text-sm font-semibold"><FunctionLabel name={bare} /></span>
         </div>
         <ChainTypeBadge isChain={!!cron.chain} childCount={cron.chain?.children.length} />
         {cron.isSeeded ? <SeededCronBadge /> : null}
@@ -445,7 +454,7 @@ function CronTickerDetail({ id }: { id: string }) {
 
       <ExecutionVolumeChart
         data={volumeData}
-        title={`${bare} ${cron.chain ? "Chain triggers" : "Executions"} (7d)`}
+        title={`${display(bare)} ${cron.chain ? "Chain triggers" : "Executions"} (7d)`}
         gradientPrefix="cronDetail"
       />
 
@@ -494,7 +503,7 @@ function CronTickerDetail({ id }: { id: string }) {
         description={
           <>
             This queues an immediate run of{" "}
-            <span className="font-mono font-semibold text-foreground">{bare}</span> in
+            <span className="font-mono font-semibold text-foreground"><FunctionLabel name={bare} /></span> in
             addition to the next scheduled tick (
             <span className="font-mono text-foreground">{cron.expression}</span>). It
             appears as a new occurrence — it does not replace the next scheduled run.
@@ -530,7 +539,7 @@ function CronTickerDetail({ id }: { id: string }) {
           <dl className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
             <div className="space-y-1">
               <dt className="text-muted-foreground">Function</dt>
-              <dd className="break-all font-mono font-medium">{pendingDelete.functionName}</dd>
+              <dd className="break-all font-mono font-medium"><FunctionLabel name={pendingDelete.functionName} /></dd>
             </div>
             <div className="space-y-1">
               <dt className="text-muted-foreground">Occurrence ID</dt>
@@ -576,7 +585,7 @@ function CronTickerDetail({ id }: { id: string }) {
       {hasChain && <SaveDefinitionDialog
         open={saveTemplateOpen}
         kind="Template"
-        initialName={`${bare} recurring workflow`}
+        initialName={`${display(bare)} recurring workflow`}
         pending={saveTemplateMutation.isPending}
         validateName={name => findDuplicateTemplateName(templateDefinitions.data ?? [], name)
           ? "A template with this name already exists."
@@ -601,7 +610,9 @@ function CronTickerDetail({ id }: { id: string }) {
         }}
       />}
 
-      <ConfirmDialog
+      <JobRequestDialog
+        id={rerunOccurrence?.id ?? ""} functionName={rerunOccurrence?.functionName ?? ""}
+        occurrence chainRootId={rerunOccurrence?.chainRootId}
         open={!!rerunOccurrence}
         onOpenChange={open => { if (!open) setRerunOccurrence(null); }}
         title={rerunOccurrence?.chainRootId ? "Re-run this occurrence chain?" : "Re-run this occurrence?"}
@@ -618,7 +629,7 @@ function CronTickerDetail({ id }: { id: string }) {
           <div className="flex flex-col">
             <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
-                <div className="font-mono text-sm font-semibold truncate">{activeOcc.functionName}</div>
+                <div className="font-mono text-sm font-semibold truncate"><FunctionLabel name={activeOcc.functionName} /></div>
                 <div className="font-mono text-[11px] text-muted-foreground/60 break-all">{activeOcc.id}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -720,7 +731,9 @@ function CronTickerDetail({ id }: { id: string }) {
             )}
 
             <div className="p-4 space-y-3">
+              {activeOcc.functionName?.includes("@") && <WorkerRunHistory key={activeOcc.id} kind="cron-occurrences" id={activeOcc.id} />}
               <PayloadPreview kind={activeOcc.chainRootId ? "time" : "cron-occurrence"} id={activeOcc.chainRootId ?? activeOcc.id} />
+              {!activeOcc.chainRootId && <ResultPreview kind="cron-occurrence" id={activeOcc.id} status={activeOcc.status} />}
               {activeOcc.chainRootId ? <ChainLogsPanel key={activeOcc.chainRootId} rootId={activeOcc.chainRootId} /> : <LogsPanel
                 functionName={activeOcc.functionName}
                 status={activeOcc.status}

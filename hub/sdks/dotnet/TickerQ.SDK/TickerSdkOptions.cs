@@ -27,6 +27,18 @@ public class TickerSdkOptions
     /// ApplicationUrl returned by the Hub. Null until SyncAsync completes.
     /// </summary>
     internal Uri? ApiUri { get; set; }
+    internal Uri? DirectEndpoint { get; private set; }
+
+    /// <summary>Connect directly to a self-hosted scheduler using its worker API key.</summary>
+    public TickerSdkOptions ConnectToCore(string grpcUrl)
+    {
+        if (!Uri.TryCreate(grpcUrl, UriKind.Absolute, out var endpoint) ||
+            (endpoint.Scheme != Uri.UriSchemeHttps && !(endpoint.Scheme == Uri.UriSchemeHttp && endpoint.IsLoopback)) ||
+            endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
+            throw new ArgumentException("Use an HTTPS scheduler URL, or HTTP on loopback for development.", nameof(grpcUrl));
+        DirectEndpoint = endpoint;
+        return this;
+    }
 
     /// <summary>
     /// gRPC base URL of the Hub. Used for both the boot-time SyncNodesFunctions RPC
@@ -83,6 +95,10 @@ public class TickerSdkOptions
     /// <exception cref="InvalidOperationException">Thrown when required options are missing.</exception>
     internal void Validate()
     {
+        if (DirectEndpoint != null && (string.IsNullOrWhiteSpace(ApiKey) || ApiKey.Length is < 32 or > 4096))
+            throw new InvalidOperationException("Set the same 32–4096 character worker API key configured on the scheduler.");
+        if (DirectEndpoint != null && (NodeName != NodeName.Trim() || NodeName.Length > 128 || NodeName.Any(c => c == '@' || char.IsControl(c))))
+            throw new InvalidOperationException("Supply a worker name of up to 128 characters without @ or control characters.");
         if (string.IsNullOrWhiteSpace(ApiKey))
             throw new InvalidOperationException(
                 "TickerQ SDK configuration is invalid: ApiKey is required. " +

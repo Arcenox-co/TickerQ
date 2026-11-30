@@ -7,6 +7,8 @@ namespace TickerQ.Utilities.DashboardDtos
     {
         public Guid Id { get; set; }
         public TickerQ.Utilities.Models.CronChainTemplate Chain { get; set; }
+        /// <summary>Distinct worker-qualified functions from the chain, including nested steps.</summary>
+        public string[] ChainWorkerFunctions { get; set; }
         public string FunctionName { get; set; }
         public string Expression { get; set; }
         public string Description { get; set; }

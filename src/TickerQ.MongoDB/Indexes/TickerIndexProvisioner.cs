@@ -48,6 +48,7 @@ namespace TickerQ.MongoDB.Indexes
             await CreateDefinitionIndexes(cancellationToken).ConfigureAwait(false);
             await CreateSchedulePolicyIndexes(cancellationToken).ConfigureAwait(false);
             await CreatePromiseIndexes(cancellationToken).ConfigureAwait(false);
+            await CreateScriptIndexes(cancellationToken).ConfigureAwait(false);
             await ProbeTransactionsAndMarkReadyAsync(fence, cancellationToken).ConfigureAwait(false);
         }
 
@@ -280,6 +281,14 @@ namespace TickerQ.MongoDB.Indexes
             return _context.Promises.Indexes.CreateOneAsync(new CreateIndexModel<TickerQ.Utilities.Models.TickerPromiseStateRow>(
                 keys.Ascending(x => x.ApplicationNamespaceKey).Ascending(x => x.CreatedAtUtc),
                 new CreateIndexOptions { Name = "IX_TickerQPromises_List" }), cancellationToken: ct);
+        }
+
+        private Task CreateScriptIndexes(CancellationToken ct)
+        {
+            var keys = Builders<TickerQ.Utilities.Scripting.TickerScriptRow>.IndexKeys;
+            return _context.Scripts.Indexes.CreateOneAsync(new CreateIndexModel<TickerQ.Utilities.Scripting.TickerScriptRow>(
+                keys.Ascending(x => x.ApplicationNamespaceKey).Ascending(x => x.CreatedAtUtc),
+                new CreateIndexOptions { Name = "IX_TickerQScripts_List" }), cancellationToken: ct);
         }
 
         private Task CreateSchedulePolicyIndexes(CancellationToken ct)

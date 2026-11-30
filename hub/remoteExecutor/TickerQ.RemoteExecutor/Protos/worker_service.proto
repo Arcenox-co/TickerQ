@@ -34,6 +34,9 @@ message WorkerEvent {
   oneof payload {
     // Connection lifecycle
     Hello hello = 1;
+    NodeHello node_hello = 3;
+    DirectWorkerHello direct_hello = 4;
+    NodeReply node_reply = 36;
     Heartbeat heartbeat = 2;
 
     // Reply to a scheduler-initiated command
@@ -58,6 +61,7 @@ message WorkerEvent {
     // Per-execution log line captured by the SDK's scoped ILoggerProvider.
     // Forwarded by the scheduler to the dashboard via NotificationEvent.
     LogLine log_line = 35;
+    WorkerRetryScheduled retry_scheduled = 37;
   }
 }
 
@@ -66,6 +70,7 @@ message SchedulerCommand {
   oneof payload {
     // Connection lifecycle
     HelloAck hello_ack = 1;
+    NodeCall node_call = 36;
     Heartbeat heartbeat = 2;
     Disconnect disconnect = 3;
 
@@ -111,10 +116,13 @@ message HelloAck {
   string environment_id = 2;
   string application_id = 3;
   string node_id = 4;
+  string node_secret = 5; // Only sent to an authenticated direct Node worker.
 }
 
 message Heartbeat {
   int64 unix_ms = 1;
+  optional int32 active_jobs = 2;
+  optional int32 queued_jobs = 3;
 }
 
 message Disconnect {
@@ -136,6 +144,7 @@ message ResultEnvelope {
 }
 
 message ExecuteFunction {
+  string run_id = 13;
   string request_id = 1;
   string ticker_id = 2;
   string function_name = 3;
@@ -159,6 +168,7 @@ message ExecuteFunction {
 }
 
 message ExecutionResult {
+  optional int32 retry_count = 6;
   string request_id = 1;
   bool success = 2;
   string error = 3;
@@ -282,6 +292,12 @@ message BytesResult {
 // Per-execution log entry captured by the SDK's scoped ILoggerProvider.
 // One frame per log call inside a [TickerFunction] execution. The scheduler
 // appends to a per-ticker ring buffer and forwards as a NotificationEvent.
+message WorkerRetryScheduled {
+  string dispatch_id = 1;
+  int32 attempt = 2; // One-based retry number
+  int32 delay_seconds = 3;
+}
+
 message LogLine {
   string ticker_id = 1;
   int32 ticker_type = 2;       // TickerType enum (0 = TimeTicker, 1 = CronTicker)
@@ -291,6 +307,8 @@ message LogLine {
   string message = 6;
   string category = 7;         // ILogger category name; empty for scheduler-emitted
   string function_name = 8;
+  // Direct Node workers bind each message to a Core-issued execution attempt.
+  string dispatch_id = 9;
 }
 
 // Mirrors today's FunctionContext from scheduler_sdk_service.proto (used in
@@ -311,4 +329,32 @@ message FunctionContext {
   google.protobuf.Timestamp execution_time = 13;
   int32 run_condition = 14;
   repeated string parameters_to_update = 15;
+}
+
+// Direct Node workers use the same stream. The fenced execution envelopes and
+// signed acknowledgements are shared with the existing Node execution engine.
+// This transports them over gRPC; it does not open an HTTP callback listener.
+message NodeHello {
+  string api_key = 1;
+  bytes manifest_json = 2;
+  string runtime_version = 3;
+}
+// Explicit runtime registration. Older schedulers reject this frame before advertising functions.
+message DirectWorkerHello {
+  string api_key = 1;
+  bytes manifest_json = 2;
+  string runtime_version = 3;
+  string runtime = 4;
+}
+message NodeCall {
+  string request_id = 1;
+  string path = 2;
+  bytes body = 3;
+  map<string, string> headers = 4;
+}
+message NodeReply {
+  string request_id = 1;
+  int32 status = 2;
+  bytes body = 3;
+  map<string, string> headers = 4;
 }

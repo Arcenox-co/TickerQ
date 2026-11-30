@@ -52,11 +52,11 @@ public sealed class LicenseCertificateReaderTests
             .SingleOrDefault(attribute => attribute.Key == "TickerQFunctionalMinorLine")
             ?.Value;
 
-        Assert.Equal("5.x", functionalLine);
-        // The package major follows the .NET line the binary targets (8.5.x, 9.5.x, 10.5.x, ...).
+        Assert.Equal("6.x", functionalLine);
+        // The package major follows the .NET line the binary targets (8.6.x, 9.6.x, 10.6.x, ...).
         var targetFramework = new System.Runtime.Versioning.FrameworkName(assembly
             .GetCustomAttribute<System.Runtime.Versioning.TargetFrameworkAttribute>()!.FrameworkName);
-        Assert.StartsWith($"{targetFramework.Version.Major}.5.", assembly.GetName().Version?.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith($"{targetFramework.Version.Major}.6.", assembly.GetName().Version?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

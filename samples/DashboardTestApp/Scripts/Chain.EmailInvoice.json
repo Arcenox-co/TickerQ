@@ -1,0 +1,9 @@
+{
+  "name": "Scripts.Chain.EmailInvoice",
+  "description": "Chain step 2: emails the invoice published by Scripts.Chain.PrepareInvoice (reads ctx.parentResult).",
+  "requestRequired": false,
+  "libraries": [],
+  "timeoutSeconds": 30,
+  "maxConcurrency": 0,
+  "requestSchemaJson": null
+}

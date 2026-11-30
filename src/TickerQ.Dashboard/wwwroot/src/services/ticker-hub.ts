@@ -134,6 +134,10 @@ export function startTickerHub(qc: QueryClient): HubConnection | null {
   // ---- Promises: a hint without data, sent when a check, fix or setting changes one ----
   conn.on("PromisesChanged", () => inv(["promises"]));
 
+  // ---- Scripts: a hint without data; publishing or deleting one also changes the registered functions ----
+  conn.on("FunctionsChanged", () => inv(["functions"]));
+  conn.on("ScriptsChanged", () => inv(["scripts"], ["functions"]));
+
   const restoreSubscriptions = async () => {
     if (connection !== conn) return;
     // SignalR assigns a new connection after reconnect; group membership is lost.
@@ -145,7 +149,7 @@ export function startTickerHub(qc: QueryClient): HubConnection | null {
     invalidateCronAll();
     invalidateOccAll();
     // Hints sent while disconnected were missed.
-    inv(["host", "status"], ["host", "next-ticker"], ["promises"]);
+    inv(["host", "status"], ["host", "next-ticker"], ["promises"], ["scripts"], ["functions"]);
   };
 
   const scheduleStart = () => {

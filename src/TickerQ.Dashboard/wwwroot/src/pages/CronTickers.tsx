@@ -1,3 +1,5 @@
+import { useFunctionNodeFilter } from "@/lib/function-node-filter";
+import { FunctionLabel, JobRowLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "@/components/cron/ExecutionStatus";
 import { SeededCronBadge } from "@/components/cron/SeededCronBadge";
 import { useEffect, useMemo, useState } from "react";
@@ -60,6 +62,7 @@ export default function CronTickersPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TickerStatus[]>([]);
   const [functionFilter, setFunctionFilter] = useState("");
+  const [nodeFilter, setNodeFilter] = useFunctionNodeFilter();
   const [page, setPage] = useState(1);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
@@ -76,23 +79,24 @@ export default function CronTickersPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, functionFilter]);
+  }, [search, statusFilter, functionFilter, nodeFilter]);
 
   // Selection is page-scoped — see Executions page.
   useEffect(() => {
     setSelected(new Set());
-  }, [page, search, statusFilter, functionFilter]);
+  }, [page, search, statusFilter, functionFilter, nodeFilter]);
 
   const filter: CronTickerQueryFilter = useMemo(
     () => ({
       lastRunStatuses: statusFilter.length > 0 ? statusFilter : null,
-      functionName: functionFilter || null,
+      functionKey: functionFilter || null,
+      workerName: nodeFilter,
       search: search || null,
       pageNumber: page,
       pageSize: PAGE_SIZE,
       sortDescending: true,
     }),
-    [search, statusFilter, functionFilter, page]
+    [search, statusFilter, functionFilter, nodeFilter, page]
   );
 
   const readOnly = isReadOnly();
@@ -110,10 +114,6 @@ export default function CronTickersPage() {
   const volumeData = useMemo(
     () => (graph ? bucketsToVolume(graph) : emptyVolumeData()),
     [graph]
-  );
-  const distinctFunctions = useMemo(
-    () => (allFns ?? []).map((f) => f.functionName),
-    [allFns]
   );
 
   useEffect(() => {
@@ -198,9 +198,7 @@ export default function CronTickersPage() {
             {row.original.chain
               ? <GitBranch aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary/60" />
               : <Minus aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" />}
-            <span className="font-mono text-[11px] font-medium text-foreground">
-              {row.original.functionName}
-            </span>
+            <JobRowLabel name={row.original.functionName} id={row.original.id} chainWorkerFunctions={row.original.chainWorkerFunctions} />
             {row.original.isSeeded ? <SeededCronBadge /> : null}
           </div>
         ),
@@ -419,15 +417,18 @@ export default function CronTickersPage() {
           onStatusChange={setStatusFilter}
           functionFilter={functionFilter}
           onFunctionChange={setFunctionFilter}
-          functions={distinctFunctions}
+          functions={allFns ?? []}
+          nodeFilter={nodeFilter}
+          onNodeChange={setNodeFilter}
           onClear={() => {
             setStatusFilter([]);
             setFunctionFilter("");
+            setNodeFilter(null);
           }}
         />
       </div>
 
-      {(statusFilter.length > 0 || functionFilter) && (
+      {(statusFilter.length > 0 || functionFilter || nodeFilter !== null) && (
         <div className="flex items-center gap-2 flex-wrap">
           {statusFilter.length > 0 && (
             <FilterChip
@@ -435,6 +436,9 @@ export default function CronTickersPage() {
               value={formatStatusLabels(statusFilter, true)}
               onRemove={() => setStatusFilter([])}
             />
+          )}
+          {nodeFilter !== null && (
+            <FilterChip label="Function node" value={nodeFilter || "Scheduler"} onRemove={() => setNodeFilter(null)} />
           )}
           {functionFilter && (
             <FilterChip
@@ -521,7 +525,6 @@ export default function CronTickersPage() {
       <CreateCronTickerDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        functionOptions={distinctFunctions.map((fn) => ({ value: fn, label: fn }))}
         functions={allFns ?? []}
         onSubmit={async (values) => {
           const res = await addMutation.mutateAsync({
@@ -570,7 +573,7 @@ export default function CronTickersPage() {
             <dl className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
               <div className="space-y-1">
                 <dt className="text-muted-foreground">Function</dt>
-                <dd className="break-all font-mono font-medium">{pendingToggle.cron.functionName}</dd>
+                <dd className="break-all font-mono font-medium"><FunctionLabel name={pendingToggle.cron.functionName} /></dd>
               </div>
               <div className="space-y-1">
                 <dt className="text-muted-foreground">Cron expression</dt>
@@ -602,7 +605,7 @@ export default function CronTickersPage() {
           <dl className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
             <div className="space-y-1">
               <dt className="text-muted-foreground">Function</dt>
-              <dd className="break-all font-mono font-medium">{pendingDelete.functionName}</dd>
+              <dd className="break-all font-mono font-medium"><FunctionLabel name={pendingDelete.functionName} /></dd>
             </div>
             <div className="space-y-1">
               <dt className="text-muted-foreground">Cron expression</dt>

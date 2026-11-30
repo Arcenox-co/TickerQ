@@ -16,8 +16,10 @@ namespace TickerQ.MongoDB.Infrastructure
         IMongoCollection<BsonDocument> TickerResults { get; }
         IMongoCollection<BsonDocument> NodeFinalizations { get; }
         IMongoCollection<BsonDocument> StoreMetadata { get; }
+        IMongoCollection<BsonDocument> WorkerRuns { get; }
         IMongoCollection<SavedTickerDefinition> Definitions { get; }
         IMongoCollection<SchedulePolicy> SchedulePolicies { get; }
         IMongoCollection<TickerPromiseStateRow> Promises { get; }
+        IMongoCollection<TickerQ.Utilities.Scripting.TickerScriptRow> Scripts { get; }
     }
 }

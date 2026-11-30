@@ -1,3 +1,4 @@
+import type { ExecutionLogger } from '../worker/NodeExecutionLogs';
 import { TickerType } from '../enums';
 import type { RemoteExecutionContext } from './RemoteExecutionContext';
 import {
@@ -18,7 +19,10 @@ export interface FunctionResultSink {
  * When omitted (defaults to `never`), `request` is not present.
  */
 export interface TickerFunctionContext<TRequest = never, TResult = unknown> {
+    /** Per-execution logger. In direct Core mode messages appear in the dashboard log tail. */
+    readonly logger: ExecutionLogger;
     id: string;
+    readonly runId: string;
     parentId: string | null;
     type: TickerType;
     retryCount: number;
@@ -46,7 +50,9 @@ export function createFunctionContext<TRequest = unknown, TResult = unknown>(
         get resultEnvelope() { return resultEnvelope; },
     };
     return {
+        logger: console,
         id: context.id,
+        runId: context.runId ?? context.executionId,
         parentId: context.parentId,
         type: context.type,
         retryCount: context.retryCount,

@@ -47,6 +47,20 @@ public class DashboardOptionsBuilder
         return this;
     }
 
+    internal Func<HttpContext, bool>? ScriptManagementPredicate { get; private set; }
+    internal bool CanManageScripts(HttpContext context) => ScriptManagementPredicate?.Invoke(context) == true;
+
+    /// <summary>
+    /// Explicit permission to write, test, publish, enable, delete dashboard scripts and to add or remove their
+    /// libraries. Scripts run inside the application, so grant this to operators you would let deploy code. Without
+    /// it every dashboard user can read scripts but nobody can change them.
+    /// </summary>
+    public DashboardOptionsBuilder AllowScriptManagement(Func<HttpContext, bool> authorize)
+    {
+        ScriptManagementPredicate = authorize ?? throw new ArgumentNullException(nameof(authorize));
+        return this;
+    }
+
 
     /// <summary>
     /// Effective read-only decision for one request: the global flag wins,

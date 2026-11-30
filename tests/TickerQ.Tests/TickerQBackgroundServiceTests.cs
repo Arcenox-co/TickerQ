@@ -53,9 +53,10 @@ public sealed class TickerQBackgroundServiceTests
         var reading = new SemaphoreSlim(0);
         manager.GetNextTickers(Arg.Any<CancellationToken>()).Returns(call =>
         {
+            var query = Query(call.Arg<CancellationToken>());
             Interlocked.Increment(ref reads);
             reading.Release();
-            return Query(call.Arg<CancellationToken>());
+            return query;
         });
         using var service = new TickerQSchedulerBackgroundService(new TickerExecutionContext(),
             Substitute.For<ITickerExecutionTaskHandler>(), Substitute.For<ITickerQTaskScheduler>(), manager,
@@ -73,8 +74,11 @@ public sealed class TickerQBackgroundServiceTests
 
     private static async Task<(TimeSpan, InternalFunctionContext[])> Query(CancellationToken cancellationToken)
     {
+        var pending = Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
+        // Callbacks run in reverse order. Exercise the driver failure before the delay
+        // completes and its continuation disposes the driver's registration.
         using var abort = cancellationToken.Register(() => throw new IOException("I/O error occurred."));
-        await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
+        await pending;
         return default;
     }
 
@@ -86,8 +90,9 @@ public sealed class TickerQBackgroundServiceTests
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            var query = Query(stoppingToken);
             _querying.TrySetResult();
-            return Query(stoppingToken);
+            return query;
         }
     }
 
@@ -98,8 +103,9 @@ public sealed class TickerQBackgroundServiceTests
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            var query = Query(stoppingToken);
             _querying.TrySetResult();
-            return Query(stoppingToken);
+            return query;
         }
     }
 }

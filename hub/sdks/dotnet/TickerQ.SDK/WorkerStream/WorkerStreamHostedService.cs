@@ -48,6 +48,8 @@ internal sealed class WorkerStreamHostedService : BackgroundService
     private readonly TickerExecutionLogQueue _logQueue;
     private readonly ILogger<WorkerStreamHostedService> _logger;
 
+    private readonly Guid _epoch = Guid.NewGuid();
+    private readonly SemaphoreSlim _logDrainLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<OperationResult>> _pendingOps = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<BytesResult>> _pendingBytes = new();
@@ -155,7 +157,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
                 // Ensure bootstrap (Hub function-sync) has completed and ApiUri /
                 // WebhookSignature are populated. ApiUri is null until SyncAsync
                 // returns and overwrites it with the env's ApplicationUrl.
-                if (_options.ApiUri == null || string.IsNullOrEmpty(_options.WebhookSignature))
+                if (_options.DirectEndpoint == null && (_options.ApiUri == null || string.IsNullOrEmpty(_options.WebhookSignature)))
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(500), stoppingToken).ConfigureAwait(false);
                     continue;
@@ -184,7 +186,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
     {
         // Build (or rebuild) the channel.
         _channel?.Dispose();
-        _channel = BuildChannel(_options.ApiUri!.ToString());
+        _channel = BuildChannel((_options.DirectEndpoint ?? _options.ApiUri!).ToString(), _options.DirectEndpoint == null);
 
         var client = new SchedulerWorkerService.SchedulerWorkerServiceClient(_channel);
         using var call = client.OpenWorkerStream(cancellationToken: stoppingToken);
@@ -218,7 +220,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
                         await Task.Delay(HeartbeatInterval, heartbeatCts.Token).ConfigureAwait(false);
                         await SendAsync(new WorkerEvent
                         {
-                            Heartbeat = new Heartbeat { UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }
+                            Heartbeat = new Heartbeat { UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ActiveJobs = _runningExecutions.Count }
                         }, heartbeatCts.Token).ConfigureAwait(false);
                     }
                 }
@@ -233,15 +235,8 @@ internal sealed class WorkerStreamHostedService : BackgroundService
             {
                 try
                 {
-                    await foreach (var line in _logQueue.Reader.ReadAllAsync(heartbeatCts.Token).ConfigureAwait(false))
-                    {
-                        try
-                        {
-                            await SendAsync(new WorkerEvent { LogLine = line }, heartbeatCts.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) { return; }
-                        catch (Exception ex) { _logger.LogDebug(ex, "Failed to forward LogLine for ticker {TickerId}", line.TickerId); }
-                    }
+                    while (await _logQueue.Reader.WaitToReadAsync(heartbeatCts.Token).ConfigureAwait(false))
+                        await DrainLogsAsync(heartbeatCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { _logger.LogDebug(ex, "Log drain loop ended"); }
@@ -255,7 +250,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
                     var msg = call.ResponseStream.Current;
                     // Fire-and-forget per command so a slow handler (e.g. long function exec)
                     // doesn't block the read loop.
-                    _ = HandleCommandAsync(msg, stoppingToken);
+                    _ = HandleCommandAsync(msg, _options.DirectEndpoint == null ? stoppingToken : heartbeatCts.Token);
                 }
             }
             finally
@@ -277,6 +272,19 @@ internal sealed class WorkerStreamHostedService : BackgroundService
 
     private async Task SendHelloAsync(CancellationToken ct)
     {
+        if (_options.DirectEndpoint != null)
+        {
+            var hello = new DirectWorkerHello
+            {
+                ApiKey = _options.ApiKey!,
+                Runtime = TickerSdkOptions.SdkType,
+                RuntimeVersion = Environment.Version.ToString(),
+                ManifestJson = TickerQFunctionSyncService.BuildDirectManifest(
+                    _options.NodeName, _epoch, TickerFunctionProvider.TickerFunctionDescriptors.Values)
+            };
+            await SendUnguardedAsync(new WorkerEvent { DirectHello = hello }, ct).ConfigureAwait(false);
+            return;
+        }
         var nodeName = _options.NodeName;
         var sdkVersion = TickerQSdkConstants.SdkVersion;
         var nonce = Guid.NewGuid().ToString("N");
@@ -317,6 +325,17 @@ internal sealed class WorkerStreamHostedService : BackgroundService
         }
     }
 
+    private async Task DrainLogsAsync(CancellationToken ct)
+    {
+        await _logDrainLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            for (var i = 0; i < TickerExecutionLogQueue.Capacity && _logQueue.Reader.TryRead(out var line); i++)
+                await SendAsync(new WorkerEvent { LogLine = line }, ct).ConfigureAwait(false);
+        }
+        finally { _logDrainLock.Release(); }
+    }
+
     private async Task HandleCommandAsync(SchedulerCommand cmd, CancellationToken ct)
     {
         try
@@ -348,7 +367,11 @@ internal sealed class WorkerStreamHostedService : BackgroundService
                     return;
 
                 case SchedulerCommand.PayloadOneofCase.TriggerResync:
-                    await HandleTriggerResyncAsync(cmd.TriggerResync, ct).ConfigureAwait(false);
+                    if (_options.DirectEndpoint == null)
+                        await HandleTriggerResyncAsync(cmd.TriggerResync, ct).ConfigureAwait(false);
+                    else
+                        await SendAsync(new WorkerEvent { Ack = new CommandAck { RequestId = cmd.TriggerResync.RequestId,
+                            Success = false, Error = "Direct workers announce their manifest at connection time." } }, ct).ConfigureAwait(false);
                     return;
 
                 case SchedulerCommand.PayloadOneofCase.RemoveFunction:
@@ -391,7 +414,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
 
         // Register before detaching. Task.Run generations may begin in any order, so
         // registration inside the detached delegate would reintroduce arrival ambiguity.
-        var execution = new RunningExecution(tickerId, new CancellationTokenSource());
+        var execution = new RunningExecution(tickerId, CancellationTokenSource.CreateLinkedTokenSource(ct));
         if (!_runningExecutions.TryAdd(req.RequestId, execution))
         {
             execution.Cancellation.Dispose();
@@ -428,6 +451,8 @@ internal sealed class WorkerStreamHostedService : BackgroundService
 
         try
         {
+            if (_options.DirectEndpoint != null)
+                await DrainLogsAsync(ct).ConfigureAwait(false);
             await SendAsync(new WorkerEvent { ExecutionResult = result }, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -480,8 +505,12 @@ internal sealed class WorkerStreamHostedService : BackgroundService
             var function = new InternalFunctionContext
             {
                 FunctionName = bareFunctionName,
+                WorkerRetryScheduled = string.IsNullOrEmpty(req.RunId) ? null : (number, seconds, token) =>
+                    SendAsync(new WorkerEvent { RetryScheduled = new WorkerRetryScheduled
+                        { DispatchId = req.RequestId, Attempt = number, DelaySeconds = seconds } }, token),
+                RunId = Guid.TryParse(req.RunId, out var runId) ? runId : tickerId,
                 TickerId = tickerId,
-                ParentId = null,
+                RequestPayload = req.RequestPayload.IsEmpty ? null : req.RequestPayload.ToByteArray(),
                 Type = (TickerType)req.Type,
                 Retries = req.Retries,
                 RetryCount = req.RetryCount,
@@ -506,7 +535,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
             var concurrencyGate = scope.ServiceProvider.GetService<ITickerFunctionConcurrencyGate>();
             using var functionPermit = concurrencyGate == null ? null : await concurrencyGate
                 .AcquireAsync(function.FunctionName, function.CachedMaxConcurrency, executionCts.Token).ConfigureAwait(false);
-            using var _ = TickerExecutionScope.Push(tickerId, (TickerType)req.Type, bareFunctionName);
+            using var _ = TickerExecutionScope.Push(tickerId, (TickerType)req.Type, bareFunctionName, req.RequestId);
             var outcome = await taskHandler.ExecuteWorkerTaskAsync(
                 function, req.IsDue, executionCts.Token).ConfigureAwait(false);
             result = WorkerResultEnvelopeMapper.CreateExecutionResult(
@@ -609,7 +638,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
         _pendingBytes.Clear();
     }
 
-    private static GrpcChannel BuildChannel(string url)
+    private static GrpcChannel BuildChannel(string url, bool allowLocalHubCertificate)
     {
         var handler = new SocketsHttpHandler
         {
@@ -618,7 +647,7 @@ internal sealed class WorkerStreamHostedService : BackgroundService
             KeepAlivePingTimeout = TimeSpan.FromSeconds(30),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5)
         };
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsLoopback)
+        if (allowLocalHubCertificate && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsLoopback)
             handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
             AppContext.SetSwitch("System.Net.Http.SocketsHttpHandler.Http2UnencryptedSupport", true);

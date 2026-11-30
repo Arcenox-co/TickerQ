@@ -128,6 +128,9 @@ internal sealed class TunnelTickerQNotificationHubSender : ITickerQNotificationH
     public Task PromisesChangedAsync()
         => Push("promises.changed", "promises", null);
 
+    public Task ScriptsChangedAsync()
+        => Push("scripts.changed", "scripts", null);
+
     public Task RemoveTimeTickerNotifyAsync(Guid id)
         => Push("time_ticker.removed", "time-tickers", new { id });
 

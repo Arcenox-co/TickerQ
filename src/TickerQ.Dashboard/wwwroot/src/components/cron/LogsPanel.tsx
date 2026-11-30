@@ -1,3 +1,4 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Loader2, Terminal } from "lucide-react";
 import { useLogTail } from "@/services/hooks";
@@ -69,7 +70,7 @@ export function LogsPanel({
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <Terminal className="h-3 w-3 text-primary" />
           Logs
-          <span className="font-mono text-muted-foreground/60">{functionName}</span>
+          <span className="font-mono text-muted-foreground/60"><FunctionLabel name={functionName} /></span>
           {status === "InProgress" && (
             <Loader2 className="h-3 w-3 animate-spin text-status-warning" />
           )}

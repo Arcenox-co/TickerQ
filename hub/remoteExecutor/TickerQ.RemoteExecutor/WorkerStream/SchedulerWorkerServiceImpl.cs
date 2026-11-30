@@ -50,6 +50,10 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
     private readonly ICronTickerManager<TCronTicker> _cronTickerManager;
     private readonly ITickerPersistenceProvider<TTimeTicker, TCronTicker> _provider;
     private readonly TickerLogRingBuffer _logBuffer;
+    private readonly NodeGrpcTransport? _nodeTransport;
+    private readonly NodeWorkerManifestRegistry? _nodeManifests;
+    private readonly NodeWorkerExecutionLogs? _nodeLogs;
+    private readonly ITickerQNotificationHubSender _notifications;
     // Optional: only set when tunnel is enabled (NoOp sender otherwise).
     private readonly TunnelTickerQNotificationHubSender? _tunnelSender;
     private readonly ILogger<SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>> _logger;
@@ -63,7 +67,9 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
         ITickerPersistenceProvider<TTimeTicker, TCronTicker> provider,
         TickerLogRingBuffer logBuffer,
         ITickerQNotificationHubSender notificationSender,
-        ILogger<SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>> logger)
+        ILogger<SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>> logger,
+        NodeGrpcTransport? nodeTransport = null, NodeWorkerManifestRegistry? nodeManifests = null,
+        NodeWorkerExecutionLogs? nodeLogs = null)
     {
         _options = options;
         _registry = registry;
@@ -72,6 +78,10 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
         _cronTickerManager = cronTickerManager;
         _provider = provider;
         _logBuffer = logBuffer;
+        _nodeTransport = nodeTransport;
+        _nodeManifests = nodeManifests;
+        _nodeLogs = nodeLogs;
+        _notifications = notificationSender;
         _tunnelSender = notificationSender as TunnelTickerQNotificationHubSender;
         _logger = logger;
     }
@@ -82,19 +92,43 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
         ServerCallContext context)
     {
         // ── 1. Read first frame, expect Hello ──
-        if (!await requestStream.MoveNext(context.CancellationToken).ConfigureAwait(false))
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+        handshake.CancelAfter(TimeSpan.FromSeconds(15));
+        if (!await requestStream.MoveNext(handshake.Token).ConfigureAwait(false))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Missing Hello frame"));
 
         var first = requestStream.Current;
-        if (first.PayloadCase != WorkerEvent.PayloadOneofCase.Hello)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "First frame must be Hello"));
-
+        NodeWorkerPresence? presence = null;
+        var nodeEpoch = Guid.Empty;
+        NodeWorkerOptions.Credential? workerCredential = null;
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+        CancellationTokenRegistration revocation = default;
         var hello = first.Hello;
+        if (first.DirectHello != null || first.NodeHello != null)
+        {
+            var credential = first.DirectHello?.ApiKey ?? first.NodeHello.ApiKey;
+            var manifest = first.DirectHello?.ManifestJson ?? first.NodeHello.ManifestJson;
+            if (manifest.Length > 2 * 1024 * 1024) throw new RpcException(new Status(StatusCode.ResourceExhausted, "Worker manifest is too large."));
+            string? workerName;
+            try { using var json = JsonDocument.Parse(manifest.Memory); workerName = json.RootElement.GetProperty("nodeName").GetString(); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
+            { throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid worker manifest.")); }
+            if (string.IsNullOrEmpty(workerName) || _options.DirectNodeWorkers == null || _nodeManifests == null || _nodeTransport == null
+                || !_options.DirectNodeWorkers.Authorize(workerName, credential, out workerCredential))
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "Invalid worker credential."));
+            var version = first.DirectHello?.RuntimeVersion ?? first.NodeHello.RuntimeVersion;
+            var runtime = first.DirectHello?.Runtime ?? "nodejs";
+            presence = await _nodeManifests.Register(manifest.ToByteArray(), context.CancellationToken, version, runtime);
+            nodeEpoch = presence.Epoch;
+            hello = new Hello { NodeName = presence.Manifest.NodeName, SdkVersion = runtime + "-grpc" };
+        }
+        else if (hello == null || _options.DirectNodeWorkers != null)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Expected a worker registration for the configured connection mode."));
         if (string.IsNullOrWhiteSpace(hello.NodeName))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Hello.node_name is required"));
 
         // ── 2. Validate HMAC handshake ──
-        ValidateHmacOrThrow(hello);
+        if (nodeEpoch == Guid.Empty) ValidateHmacOrThrow(hello);
 
         // ── 3. Register the stream ──
         var workerId = Guid.NewGuid().ToString("N");
@@ -111,29 +145,55 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
             writer: responseStream);
         _registry.Register(conn);
 
-        await responseStream.WriteAsync(new SchedulerCommand
-        {
-            HelloAck = new HelloAck { WorkerId = workerId }
-        }).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Worker stream registered: node={NodeName} worker={WorkerId} sdk_version={SdkVersion}",
-            hello.NodeName, workerId, hello.SdkVersion);
-
-        // ── 4. Read loop: demux inbound frames ──
         try
         {
-            while (await requestStream.MoveNext(context.CancellationToken).ConfigureAwait(false))
+            if (workerCredential != null) revocation = workerCredential.Lifetime.Token.Register(session.Cancel);
+            await conn.WriteAsync(new SchedulerCommand
+            {
+                HelloAck = new HelloAck { WorkerId = workerId, NodeSecret = presence?.Manifest.SdkType == "nodejs" ? _options.DirectNodeWorkers!.SigningSecret(hello.NodeName) : string.Empty }
+            }).ConfigureAwait(false);
+            if (nodeEpoch != Guid.Empty) _nodeTransport!.Register(hello.NodeName.ToLowerInvariant(), nodeEpoch, conn);
+
+            if (presence != null)
+            {
+                presence.Connected(DateTime.UtcNow);
+                try { await _notifications.FunctionsChangedAsync().ConfigureAwait(false); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Could not notify dashboard about worker functions"); }
+            }
+            _logger.LogInformation(
+                "Worker stream registered: node={NodeName} worker={WorkerId} sdk_version={SdkVersion}",
+                hello.NodeName, workerId, hello.SdkVersion);
+
+            await using var relay = presence != null && _options.DirectNodeWorkers!.Peers.Count != 0 &&
+                !context.RequestHeaders.Any(h => h.Key == WorkerPeerRelay.ForwardedHeader)
+                ? new WorkerPeerRelay(_options.DirectNodeWorkers.Peers, first, conn, _logger, session.Token) : null;
+
+            // ── 4. Read loop: demux inbound frames ──
+            while (await requestStream.MoveNext(session.Token).ConfigureAwait(false))
             {
                 var msg = requestStream.Current;
+                relay?.Forward(msg);
+                if (presence != null && msg.RetryScheduled != null)
+                {
+                    if (_nodeLogs != null) await _nodeLogs.RetryAsync(conn.NodeName, nodeEpoch, msg.RetryScheduled, session.Token);
+                    continue;
+                }
+                if (presence != null && msg.PayloadCase == WorkerEvent.PayloadOneofCase.Heartbeat)
+                {
+                    presence.Heartbeat(msg.Heartbeat, DateTime.UtcNow);
+                    continue;
+                }
                 // Process each inbound frame in a fire-and-forget task so a slow handler
                 // doesn't block the read loop and starve the stream.
-                _ = HandleEventAsync(conn, msg, context.CancellationToken);
+                _ = HandleEventAsync(conn, nodeEpoch, msg, session.Token, workerCredential?.Permissions ?? WorkerPermissions.All);
             }
         }
         catch (OperationCanceledException) { /* client disconnect — expected */ }
         finally
         {
+            revocation.Dispose();
+            presence?.Disconnected();
+            _nodeTransport?.Remove(conn);
             _registry.Unregister(conn);
             conn.SignalClosed();
             _logger.LogInformation("Worker stream closed: node={NodeName} worker={WorkerId}",
@@ -141,12 +201,29 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
         }
     }
 
-    private async Task HandleEventAsync(SchedulerWorkerConnection conn, WorkerEvent msg, System.Threading.CancellationToken ct)
+    internal async Task HandleEventAsync(SchedulerWorkerConnection conn, Guid nodeEpoch, WorkerEvent msg, System.Threading.CancellationToken ct, WorkerPermissions permissions = WorkerPermissions.All)
     {
         try
         {
+            var read = msg.PayloadCase is WorkerEvent.PayloadOneofCase.GetTimeTickerRequest or WorkerEvent.PayloadOneofCase.GetCronOccurrenceRequest;
+            var write = msg.PayloadCase is WorkerEvent.PayloadOneofCase.AddTimeTickers or WorkerEvent.PayloadOneofCase.UpdateTimeTickers
+                or WorkerEvent.PayloadOneofCase.RemoveTimeTickers or WorkerEvent.PayloadOneofCase.InsertCronTickers
+                or WorkerEvent.PayloadOneofCase.UpdateCronTickers or WorkerEvent.PayloadOneofCase.RemoveCronTickers;
+            if (read && !permissions.HasFlag(WorkerPermissions.ReadRequests))
+            { await SendBytesError(conn, TryExtractRequestId(msg)!, "Worker lacks request-read permission.", ct); return; }
+            if (write && !permissions.HasFlag(WorkerPermissions.Schedule))
+            { await SendErrorResult(conn, TryExtractRequestId(msg)!, "Worker lacks scheduling permission.", ct); return; }
+            if (nodeEpoch != Guid.Empty && msg.PayloadCase is (WorkerEvent.PayloadOneofCase.UpdateTimeTicker
+                or WorkerEvent.PayloadOneofCase.UpdateCronOccurrence or WorkerEvent.PayloadOneofCase.UpdateTimeTickersUnified))
+            {
+                await SendErrorResult(conn, TryExtractRequestId(msg)!, "Core owns direct worker execution status.", ct);
+                return;
+            }
             switch (msg.PayloadCase)
             {
+                case WorkerEvent.PayloadOneofCase.NodeReply:
+                    _nodeTransport?.Complete(conn, msg.NodeReply);
+                    return;
                 case WorkerEvent.PayloadOneofCase.Heartbeat:
                     // No-op for now — presence of any frame keeps the stream alive.
                     return;
@@ -204,7 +281,10 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
                     return;
 
                 case WorkerEvent.PayloadOneofCase.LogLine:
-                    HandleLogLine(msg.LogLine);
+                    if (nodeEpoch != Guid.Empty)
+                        _nodeLogs?.Append(conn.NodeName, nodeEpoch, msg.LogLine);
+                    else
+                        HandleLogLine(msg.LogLine);
                     return;
 
                 case WorkerEvent.PayloadOneofCase.Hello:
@@ -221,15 +301,10 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
             {
                 try
                 {
-                    await conn.WriteAsync(new SchedulerCommand
-                    {
-                        OperationResult = new OperationResult
-                        {
-                            RequestId = requestId,
-                            Success = false,
-                            Error = ex.Message
-                        }
-                    }, ct).ConfigureAwait(false);
+                    if (msg.PayloadCase is WorkerEvent.PayloadOneofCase.GetTimeTickerRequest or WorkerEvent.PayloadOneofCase.GetCronOccurrenceRequest)
+                        await SendBytesError(conn, requestId, ex.Message, ct).ConfigureAwait(false);
+                    else
+                        await SendErrorResult(conn, requestId, ex.Message, ct).ConfigureAwait(false);
                 }
                 catch { /* best-effort */ }
             }
@@ -242,42 +317,42 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
     {
         var entities = JsonSerializer.Deserialize<TTimeTicker[]>(req.EntitiesJson.ToByteArray(), Json) ?? Array.Empty<TTimeTicker>();
         var result = await _timeTickerManager.AddBatchAsync(entities.ToList(), ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, entities.Length, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleUpdateTimeTickers(SchedulerWorkerConnection conn, UpdateTimeTickersRequest req, System.Threading.CancellationToken ct)
     {
         var entities = JsonSerializer.Deserialize<TTimeTicker[]>(req.EntitiesJson.ToByteArray(), Json) ?? Array.Empty<TTimeTicker>();
         var result = await _timeTickerManager.UpdateBatchAsync(entities.ToList(), ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, entities.Length, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleRemoveTimeTickers(SchedulerWorkerConnection conn, RemoveTimeTickersRequest req, System.Threading.CancellationToken ct)
     {
         var ids = req.Ids.Select(Guid.Parse).ToList();
         var result = await _timeTickerManager.DeleteBatchAsync(ids, ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, ids.Count, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleInsertCronTickers(SchedulerWorkerConnection conn, InsertCronTickersRequest req, System.Threading.CancellationToken ct)
     {
         var entities = JsonSerializer.Deserialize<TCronTicker[]>(req.EntitiesJson.ToByteArray(), Json) ?? Array.Empty<TCronTicker>();
         var result = await _cronTickerManager.AddBatchAsync(entities.ToList(), ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, entities.Length, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleUpdateCronTickers(SchedulerWorkerConnection conn, UpdateCronTickersRequest req, System.Threading.CancellationToken ct)
     {
         var entities = JsonSerializer.Deserialize<TCronTicker[]>(req.EntitiesJson.ToByteArray(), Json) ?? Array.Empty<TCronTicker>();
         var result = await _cronTickerManager.UpdateBatchAsync(entities.ToList(), ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, entities.Length, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleRemoveCronTickers(SchedulerWorkerConnection conn, RemoveCronTickersRequest req, System.Threading.CancellationToken ct)
     {
         var ids = req.Ids.Select(Guid.Parse).ToList();
         var result = await _cronTickerManager.DeleteBatchAsync(ids, ct).ConfigureAwait(false);
-        await SendManagerResult(conn, req.RequestId, result, ids.Count, ct).ConfigureAwait(false);
+        await SendManagerResult(conn, req.RequestId, result, ct).ConfigureAwait(false);
     }
 
     private async Task HandleUpdateTimeTicker(SchedulerWorkerConnection conn, UpdateTimeTickerRequest req, System.Threading.CancellationToken ct)
@@ -392,11 +467,10 @@ internal sealed class SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>
         SchedulerWorkerConnection conn,
         string requestId,
         TickerResult<TResult> result,
-        int affected,
         System.Threading.CancellationToken ct)
         where TResult : class
         => result.IsSucceeded
-            ? SendOperationResult(conn, requestId, affected, ct)
+            ? SendOperationResult(conn, requestId, result.AffectedRows, ct)
             : SendErrorResult(conn, requestId, result.Exception?.Message ?? "Ticker operation failed", ct);
 
     private static Task SendOperationResult(SchedulerWorkerConnection conn, string requestId, int affected, System.Threading.CancellationToken ct)

@@ -46,6 +46,8 @@ public class TickerQDbContext<TTimeTicker, TCronTicker> : DbContext
         modelBuilder.ApplyConfiguration(new IntegrationSettingsConfigurations(schema));
         modelBuilder.ApplyConfiguration(new TickerQDefinitionConfigurations(schema));
         modelBuilder.ApplyConfiguration(new TickerQPromiseConfigurations(schema));
+        modelBuilder.ApplyConfiguration(new TickerQScriptConfigurations(schema));
+        modelBuilder.ApplyConfiguration(new WorkerRunConfiguration(schema));
         modelBuilder.ApplyConfiguration(new SchedulePolicyConfigurations(schema));
         modelBuilder.ApplyConfiguration(new ExecutionLogArchiveConfiguration(schema));
         modelBuilder.ApplyConfiguration(new AssistantConversationConfigurations(schema));

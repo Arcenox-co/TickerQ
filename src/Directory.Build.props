@@ -3,16 +3,15 @@
     <!--
       One codebase builds every supported .NET line. TickerQDotNetMajor selects it (default 10); CI builds,
       tests, and packs each line with -p:TickerQDotNetMajor=<8|9|10|11>. The package major follows the
-      .NET major and the minor/patch are shared, so one commit releases 8.5.0, 9.5.0, 10.5.0, and 11.5.0.
+      .NET major and the minor/patch are shared, so one commit releases 8.6.0, 9.6.0, 10.6.0, and 11.6.0.
       Line-specific dependency versions live in eng/DotNetLines.props; version-specific code lives in
       Compat files guarded by the NETx_0_OR_GREATER symbols (EF Core majors match the .NET major).
     -->
     <PropertyGroup>
         <TickerQDotNetMajor Condition="'$(TickerQDotNetMajor)' == ''">10</TickerQDotNetMajor>
-        <TickerQVersionMinorPatch>5.2</TickerQVersionMinorPatch>
+        <TickerQVersionMinorPatch>6.0</TickerQVersionMinorPatch>
         <TargetFramework>net$(TickerQDotNetMajor).0</TargetFramework>
         <VersionPrefix>$(TickerQDotNetMajor).$(TickerQVersionMinorPatch)</VersionPrefix>
-        <VersionSuffix>rc.2</VersionSuffix>
         <TickerQFunctionalMinorLine>$([System.Version]::Parse('$(VersionPrefix)').Minor).x</TickerQFunctionalMinorLine>
         <LangVersion>14.0</LangVersion>
         <RepositoryUrl>https://github.com/arcenox-co/TickerQ</RepositoryUrl>

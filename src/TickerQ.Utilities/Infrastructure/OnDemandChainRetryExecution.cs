@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TickerQ.Utilities.Entities;
 using TickerQ.Utilities.Interfaces;
+using TickerQ.Utilities.Models;
 
 namespace TickerQ.Utilities.Infrastructure;
 
@@ -18,7 +19,7 @@ internal static class OnDemandChainRetryExecution
         Guid selectedId,
         DateTime now,
         CancellationToken cancellationToken,
-        ILogger logger = null)
+        ILogger logger = null, TickerRerunRequest request = null)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
@@ -26,8 +27,9 @@ internal static class OnDemandChainRetryExecution
             throw new InvalidOperationException(
                 "The scheduler must be running and licensed before a chain step can be retried.");
 
-        var acquisition = await persistence.AcquireTimeTickerChainRetryAsync(
-            selectedId, now, cancellationToken).ConfigureAwait(false);
+        var acquisition = await (request == null
+            ? persistence.AcquireTimeTickerChainRetryAsync(selectedId, now, cancellationToken)
+            : persistence.AcquireTimeTickerChainRetryWithRequestAsync(selectedId, now, request, cancellationToken)).ConfigureAwait(false);
         if (acquisition == null) return null;
 
         var root = acquisition.Root;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
@@ -113,4 +114,10 @@ try {
   releaseActive();
   drainingServer.close(); await once(drainingServer, 'close');
 }
+// A one-shot producer must exit naturally once stop() resolves, even with a long drain deadline.
+execFileSync(process.execPath, ['--input-type=module', '--eval', `
+  const { TickerQSdk } = await import(process.argv[1]);
+  const sdk = new TickerQSdk(o => o.connectToCore('http://localhost:5341').setNodeName('producer').setApiKey('test'));
+  await sdk.stop(60_000);
+`, new URL('../dist/TickerQSdk.js', import.meta.url).href], { timeout: 5_000 });
 console.log('public SDK stop protocol tests passed');

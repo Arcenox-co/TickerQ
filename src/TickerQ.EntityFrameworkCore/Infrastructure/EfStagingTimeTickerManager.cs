@@ -38,8 +38,12 @@ internal sealed class EfStagingTimeTickerManager<TTimeTicker>(
         => inner.CancelAsync(id, cancellationToken);
     public Task<TickerResult<TTimeTicker>> RunNowAsync(Guid id, CancellationToken cancellationToken = default)
         => inner.RunNowAsync(id, cancellationToken);
+    public Task<TickerResult<TTimeTicker>> RunNowWithRequestAsync(Guid id, TickerRerunRequest request, CancellationToken cancellationToken = default)
+        => inner.RunNowWithRequestAsync(id, request, cancellationToken);
     public Task<TickerResult<TTimeTicker>> RetryFromAsync(Guid id, CancellationToken cancellationToken = default)
         => inner.RetryFromAsync(id, cancellationToken);
+    public Task<TickerResult<TTimeTicker>> RetryFromWithRequestAsync(Guid id, TickerRerunRequest request, CancellationToken cancellationToken = default)
+        => inner.RetryFromWithRequestAsync(id, request, cancellationToken);
     public Task<TickerResult<TTimeTicker>> RescheduleAsync(Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
         => inner.RescheduleAsync(id, executionTime, cancellationToken);
     public Task<TickerResult<TTimeTicker>> CancelPendingAsync<TFunction>(CancellationToken cancellationToken = default)

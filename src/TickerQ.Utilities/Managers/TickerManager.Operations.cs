@@ -16,22 +16,29 @@ namespace TickerQ.Utilities.Managers;
 
 internal partial class TickerManager<TTimeTicker, TCronTicker>
 {
-    async Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RunNowAsync(Guid id, CancellationToken cancellationToken)
+    Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RunNowAsync(Guid id, CancellationToken cancellationToken)
+        => ((ITimeTickerManager<TTimeTicker>)this).RunNowWithRequestAsync(id, null, cancellationToken);
+
+    async Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RunNowWithRequestAsync(Guid id, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         await WaitForMutationAdmissionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var accepted = await OnDemandTimeExecution.RunAsync(_persistenceProvider, _dispatcher,
                 _notificationHubSender, _executionContext.RuntimePartition.StorageKey, id, _clock.UtcNow,
-                cancellationToken, _logger).ConfigureAwait(false);
+                cancellationToken, _logger, request).ConfigureAwait(false);
             return accepted ? new TickerResult<TTimeTicker>(1)
                 : new TickerResult<TTimeTicker>(new TickerValidatorException("The time ticker was not found, is a chain child, is already active, or could not be acquired."));
         }
         catch (Exception exception) { return new TickerResult<TTimeTicker>(exception); }
     }
 
-    async Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RetryFromAsync(
+    Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RetryFromAsync(
         Guid id, CancellationToken cancellationToken)
+        => ((ITimeTickerManager<TTimeTicker>)this).RetryFromWithRequestAsync(id, null, cancellationToken);
+
+    async Task<TickerResult<TTimeTicker>> ITimeTickerManager<TTimeTicker>.RetryFromWithRequestAsync(
+        Guid id, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         await WaitForMutationAdmissionAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -39,7 +46,7 @@ internal partial class TickerManager<TTimeTicker, TCronTicker>
             var root = await OnDemandChainRetryExecution.RunAsync(
                     _persistenceProvider, _dispatcher, _notificationHubSender,
                     _executionContext.RuntimePartition.StorageKey, id, _clock.UtcNow,
-                    cancellationToken, _logger)
+                    cancellationToken, _logger, request)
                 .ConfigureAwait(false);
             return root != null
                 ? new TickerResult<TTimeTicker>(root, 1)
@@ -65,8 +72,12 @@ internal partial class TickerManager<TTimeTicker, TCronTicker>
         catch (Exception exception) { return new TickerResult<CronTickerOccurrenceEntity<TCronTicker>>(exception); }
     }
 
-    async Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> ICronTickerManager<TCronTicker>.RerunOccurrenceAsync(
+    Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> ICronTickerManager<TCronTicker>.RerunOccurrenceAsync(
         Guid occurrenceId, CancellationToken cancellationToken)
+        => ((ICronTickerManager<TCronTicker>)this).RerunOccurrenceWithRequestAsync(occurrenceId, null, cancellationToken);
+
+    async Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> ICronTickerManager<TCronTicker>.RerunOccurrenceWithRequestAsync(
+        Guid occurrenceId, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         await WaitForMutationAdmissionAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -83,7 +94,7 @@ internal partial class TickerManager<TTimeTicker, TCronTicker>
                 var root = await OnDemandChainRetryExecution.RunAsync(
                         _persistenceProvider, _dispatcher, _notificationHubSender,
                         _executionContext.RuntimePartition.StorageKey, occurrence.ChainRootId.Value,
-                        _clock.UtcNow, cancellationToken, _logger)
+                        _clock.UtcNow, cancellationToken, _logger, request)
                     .ConfigureAwait(false);
                 return root != null
                     ? new TickerResult<CronTickerOccurrenceEntity<TCronTicker>>(occurrence, 1)
@@ -95,7 +106,7 @@ internal partial class TickerManager<TTimeTicker, TCronTicker>
             var accepted = await OnDemandCronOccurrenceExecution.RunAsync(
                     _persistenceProvider, _dispatcher, _notificationHubSender,
                     _executionContext.RuntimePartition.StorageKey, occurrenceId, _clock.UtcNow,
-                    cancellationToken, _logger)
+                    cancellationToken, _logger, request)
                 .ConfigureAwait(false);
             return accepted
                 ? new TickerResult<CronTickerOccurrenceEntity<TCronTicker>>(occurrence, 1)

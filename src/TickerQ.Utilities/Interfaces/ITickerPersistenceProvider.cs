@@ -46,6 +46,9 @@ namespace TickerQ.Utilities.Interfaces
         /// </summary>
         Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
             => Task.FromResult<TimeTickerEntity>(null);
+        Task<TimeTickerEntity> AcquireTimeTickerOnDemandWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
+            => throw new NotSupportedException("This store does not support editing a request during a rerun.");
         /// <summary>
         /// Atomically acquires the persisted chain containing <paramref name="id"/> for an in-place
         /// retry. The selected step and every affected downstream step are reset under a fresh chain
@@ -57,6 +60,9 @@ namespace TickerQ.Utilities.Interfaces
         Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
             Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
             => Task.FromResult<TimeTickerChainRetryAcquisition<TTimeTicker>>(null);
+        Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
+            => throw new NotSupportedException("This store does not support editing a request during a rerun.");
         /// <summary>
         /// Fences a chain retry that was durably acquired but could not begin execution. The
         /// original root becomes Failed and every still-pending job in that retry generation
@@ -572,6 +578,9 @@ namespace TickerQ.Utilities.Interfaces
         Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
             Guid occurrenceId, DateTime executionTime, CancellationToken cancellationToken = default)
             => Task.FromResult<CronTickerOccurrenceEntity<TCronTicker>>(null);
+        Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandWithRequestAsync(
+            Guid occurrenceId, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
+            => throw new NotSupportedException("This store does not support editing a request during a rerun.");
         #endregion
     }
 

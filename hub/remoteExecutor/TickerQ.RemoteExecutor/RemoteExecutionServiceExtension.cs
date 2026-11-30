@@ -36,11 +36,15 @@ public static class RemoteExecutionServiceExtension
             if (string.IsNullOrWhiteSpace(name)) return string.Empty;
             var atIdx = name.IndexOf('@');
             if (atIdx > 0 && atIdx < name.Length - 1) return name.Substring(atIdx + 1);
+            // A local job and an SDK job can share a name. Only the qualified selection belongs to the worker.
+            if (TickerFunctionProvider.TickerFunctionDescriptors.ContainsKey(name)) return string.Empty;
             return RemoteFunctionRegistry.GetNodeName(name);
         };
 
         tickerConfiguration.ExternalProviderConfigServiceAction += services =>
         {
+            if (services.Any(d => d.ServiceType == typeof(TickerQRemoteExecutionOptions)))
+                throw new InvalidOperationException("Configure remote execution once: choose AddSdkWorkers or AddTickerRemoteExecutor.");
             services.AddSingleton<TickerRemoteExecutionTaskHandler>();
             services.AddSingleton<ITickerExecutionTaskHandler, TickerExecutionTaskHandlerRouter>();
 
@@ -63,7 +67,20 @@ public static class RemoteExecutionServiceExtension
 
             // Register background service to sync remote functions (also injectable for webhooks)
             services.AddSingleton<RemoteFunctionsSyncService>();
-            services.AddHostedService(sp => sp.GetRequiredService<RemoteFunctionsSyncService>());
+            if (tickerqRemoteExecutionOptions.DirectNodeWorkers == null)
+                services.AddHostedService(sp => sp.GetRequiredService<RemoteFunctionsSyncService>());
+            else
+            {
+                services.AddSingleton(tickerqRemoteExecutionOptions.DirectNodeWorkers);
+                services.TryAddSingleton<IWorkerRunStore>(sp =>
+                    sp.GetRequiredService<ITickerPersistenceProvider<TTimeTicker, TCronTicker>>() as IWorkerRunStore
+                    ?? throw new InvalidOperationException("Register an IWorkerRunStore or use an operational store with worker run history support."));
+                services.TryAddSingleton<TickerQ.Utilities.Models.WorkerRunJournal>();
+                services.AddSingleton<NodeGrpcTransport>();
+                services.AddSingleton<NodeWorkerExecutionLogs>();
+                services.AddSingleton<NodeWorkerManifestRegistry>();
+                services.AddSingleton<TickerQ.Utilities.DashboardDtos.IWorkerNodeDirectory>(sp => sp.GetRequiredService<NodeWorkerManifestRegistry>());
+            }
 
             // gRPC server for Hub dashboard queries
             services.AddGrpc(options =>
@@ -98,45 +115,48 @@ public static class RemoteExecutionServiceExtension
             // node over the persistent outbound tunnel; works behind NAT/firewalls/Docker/K8s
             // out of the box. The earlier callback-mode escape hatch was removed (production
             // lockdown — the tunnel is the only supported path now).
-            var tunnelOptions = new TunnelClientOptions
+            if (tickerqRemoteExecutionOptions.DirectNodeWorkers == null)
             {
-                HubUrl = tickerqRemoteExecutionOptions.HubGrpcEndpointUrl,
-                ApiKey = tickerqRemoteExecutionOptions.ApiKey ?? string.Empty,
-                NodeName = tickerqRemoteExecutionOptions.NodeName,
-                ApplicationUrl = tickerqRemoteExecutionOptions.ApplicationUrl,
-            };
-            services.AddSingleton(tunnelOptions);
-            services.AddSingleton<TunnelClientHostedService>();
-            services.AddHostedService(sp => sp.GetRequiredService<TunnelClientHostedService>());
-
-            // Replace the No-Op notification sender with the tunnel-bound one so that
-            // InternalTickerManager / TickerManager calls (UpdateTimeTickerNotifyAsync etc.)
-            // automatically push live updates to the Hub dashboard via SignalR.
-            services.RemoveAll<ITickerQNotificationHubSender>();
-            services.AddSingleton<ITickerQNotificationHubSender, TunnelTickerQNotificationHubSender>();
-
-            // Decorate ITickerQInstrumentation so each lifecycle hook (Picked up,
-            // Started, Cancelled, Skipped, …) also pushes a scheduler-source log
-            // line — gives the dashboard panel a fuller view of the scheduler-side
-            // activity around the ticker, not just the SDK-side execution.
-            var existing = services.LastOrDefault(d => d.ServiceType == typeof(ITickerQInstrumentation));
-            if (existing != null)
-            {
-                services.Remove(existing);
-                services.AddSingleton<ITickerQInstrumentation>(sp =>
+                var tunnelOptions = new TunnelClientOptions
                 {
-                    ITickerQInstrumentation inner =
-                        existing.ImplementationInstance is ITickerQInstrumentation inst
-                            ? inst
-                            : existing.ImplementationFactory != null
-                                ? (ITickerQInstrumentation)existing.ImplementationFactory(sp)
-                                : (ITickerQInstrumentation)ActivatorUtilities.CreateInstance(sp, existing.ImplementationType!);
-                    return new TickerLogForwardingInstrumentation(
-                        inner,
-                        sp.GetService<ITickerQNotificationHubSender>() as TunnelTickerQNotificationHubSender);
-                });
-            }
+                    HubUrl = tickerqRemoteExecutionOptions.HubGrpcEndpointUrl,
+                    ApiKey = tickerqRemoteExecutionOptions.ApiKey ?? string.Empty,
+                    NodeName = tickerqRemoteExecutionOptions.NodeName,
+                    ApplicationUrl = tickerqRemoteExecutionOptions.ApplicationUrl,
+                };
+                services.AddSingleton(tunnelOptions);
+                services.AddSingleton<TunnelClientHostedService>();
+                services.AddHostedService(sp => sp.GetRequiredService<TunnelClientHostedService>());
 
+                // Replace the No-Op notification sender with the tunnel-bound one so that
+                // InternalTickerManager / TickerManager calls (UpdateTimeTickerNotifyAsync etc.)
+                // automatically push live updates to the Hub dashboard via SignalR.
+                services.RemoveAll<ITickerQNotificationHubSender>();
+                services.AddSingleton<ITickerQNotificationHubSender, TunnelTickerQNotificationHubSender>();
+
+                // Decorate ITickerQInstrumentation so each lifecycle hook (Picked up,
+                // Started, Cancelled, Skipped, …) also pushes a scheduler-source log
+                // line — gives the dashboard panel a fuller view of the scheduler-side
+                // activity around the ticker, not just the SDK-side execution.
+                var existing = services.LastOrDefault(d => d.ServiceType == typeof(ITickerQInstrumentation));
+                if (existing != null)
+                {
+                    services.Remove(existing);
+                    services.AddSingleton<ITickerQInstrumentation>(sp =>
+                    {
+                        ITickerQInstrumentation inner =
+                            existing.ImplementationInstance is ITickerQInstrumentation inst
+                                ? inst
+                                : existing.ImplementationFactory != null
+                                    ? (ITickerQInstrumentation)existing.ImplementationFactory(sp)
+                                    : (ITickerQInstrumentation)ActivatorUtilities.CreateInstance(sp, existing.ImplementationType!);
+                        return new TickerLogForwardingInstrumentation(
+                            inner,
+                            sp.GetService<ITickerQNotificationHubSender>() as TunnelTickerQNotificationHubSender);
+                    });
+                }
+
+            }
             // Auto-map dashboard gRPC endpoints during pipeline build via an
             // IStartupFilter — same pattern TickerQ.Dashboard uses to inject its
             // own routes. The filter calls UseEndpoints inside its Configure
@@ -152,6 +172,7 @@ public static class RemoteExecutionServiceExtension
         // the Tunnel sender always wins regardless of AddDashboard ordering.
         tickerConfiguration.DashboardServiceAction += services =>
         {
+            if (tickerqRemoteExecutionOptions.DirectNodeWorkers != null) return;
             services.RemoveAll<ITickerQNotificationHubSender>();
             services.AddSingleton<ITickerQNotificationHubSender, TunnelTickerQNotificationHubSender>();
         };
@@ -189,7 +210,11 @@ public static class RemoteExecutionServiceExtension
                 // and not register this filter (out of scope for default).
                 app.UseRouting();
                 app.UseEndpoints(endpoints =>
-                    endpoints.MapTickerQDashboardGrpc<TTimeTicker, TCronTicker>());
+                {
+                    if (app.ApplicationServices.GetRequiredService<TickerQRemoteExecutionOptions>().DirectNodeWorkers != null)
+                        endpoints.MapGrpcService<SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>>();
+                    else endpoints.MapTickerQDashboardGrpc<TTimeTicker, TCronTicker>();
+                });
                 next(app);
             };
     }

@@ -1,5 +1,7 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
+import { FunctionPicker } from "@/components/cron/FunctionPicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ArrowDownToLine,
@@ -11,6 +13,7 @@ import {
   Loader2,
   FilePenLine,
   Maximize2,
+  Play,
   Plus,
   RotateCcw,
   Settings2,
@@ -79,6 +82,7 @@ import { findDuplicateTemplateName } from "@/lib/cron/saved-definitions";
 import { CronExpressionPreview } from "@/components/cron/CronExpressionPreview";
 import { CronOverlapField } from "@/components/cron/CronOverlapField";
 import { ChainTestResultsDialog } from "@/components/cron/ChainTestResultsDialog";
+import { ConfirmDialog } from "@/components/cron/ConfirmDialog";
 import { LogsPanel } from "@/components/cron/LogsPanel";
 import { CronSchedulePresets } from "@/components/cron/CronSchedulePresets";
 import { decodeRequestPayload, encodeRequestPayload } from "@/lib/request-payload";
@@ -100,7 +104,7 @@ import {
 } from "@/services/hooks";
 import { dashboardApi } from "@/services/dashboard-api";
 import { isReadOnly } from "@/lib/runtime-config";
-import type { BlockedOccurrenceBehavior, ChainDeleteBehavior, CronCatchUpMode, FunctionInfoDto, MissedExecutionAction, SavedDefinitionPayload, SavedTickerDefinitionKind, SchedulePolicy, StaleAction, TestRunChainResponse, TestRunResponse } from "@/services/api-types";
+import type { AddTimeTickerChainRequest, BlockedOccurrenceBehavior, ChainDeleteBehavior, CronCatchUpMode, FunctionInfoDto, MissedExecutionAction, SavedDefinitionPayload, SavedTickerDefinitionKind, SchedulePolicy, StaleAction, TestRunChainResponse, TestRunResponse } from "@/services/api-types";
 import { SaveDefinitionDialog, type SaveDefinitionValues } from "@/components/cron/SaveDefinitionDialog";
 import { ActivateDraftDialog } from "@/components/cron/ActivateDraftDialog";
 import {
@@ -354,7 +358,7 @@ function ActiveNode({
           {isRoot && <GitBranch className="h-3 w-3 text-primary shrink-0" />}
           {isParallelGroup && <GitMerge className="h-3 w-3 text-workflow-sync shrink-0" />}
           <span className="font-mono text-[11px] font-semibold truncate text-foreground">
-            {displayName}
+            <FunctionLabel name={displayName} />
           </span>
         </div>
         {node.description.trim().length > 0 && (
@@ -487,18 +491,17 @@ function NodeEditor({
   isRoot,
   recurring = false,
   parallelRole = null,
-  functionNames,
   functions,
   rootSchedule,
   onUpdate,
   onDeactivate,
+  onRunChainOnce,
   onClose,
 }: {
   node: ChainNode;
   isRoot: boolean;
   recurring?: boolean;
   parallelRole?: ParallelChildRole | null;
-  functionNames: string[];
   functions: FunctionInfoDto[];
   rootSchedule?: {
     policies: SchedulePolicy[];
@@ -521,15 +524,16 @@ function NodeEditor({
   };
   onUpdate: (updates: Partial<ChainNode>) => void;
   onDeactivate?: () => void;
+  onRunChainOnce: () => void;
   onClose: () => void;
 }) {
   const draftBooks = useRef<Record<string, FunctionDraftState>>({});
   const isParallelGroup = node.functionName === "$tickerq.parallel-group";
+  const functionInfo = functions.find(item => item.functionName === node.functionName);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestRunResponse | null>(null);
 
   async function runTest() {
-    const functionInfo = functions.find((item) => item.functionName === node.functionName);
     const validationError = validateRequestPayload(functionInfo, node.requestJson);
     if (!node.functionName || validationError) {
       toast.error(validationError || "Select a function first");
@@ -605,10 +609,11 @@ function NodeEditor({
                     Each grouped job evaluates the job before the group, then matching jobs run together. Final jobs use the group's aggregate result.
                   </div>
                 </div>
-              ) : functionNames.length > 0 ? (
-                <Select
+              ) : functions.length > 0 ? (
+                <FunctionPicker
+                  functions={functions}
                   value={node.functionName}
-                  onValueChange={(v) => {
+                  onChange={(v) => {
                     const functionInfo = functions.find((item) => item.functionName === v);
                     const currentBook = draftBooks.current[node.id] ?? {
                       ...createDraftState(),
@@ -627,18 +632,7 @@ function NodeEditor({
                       requestValid: true,
                     });
                   }}
-                >
-                  <SelectTrigger aria-label="Function" className="h-9 w-full bg-surface-0 border-border text-xs">
-                    <SelectValue placeholder="Select function..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {functionNames.map((fn) => (
-                      <SelectItem key={fn} value={fn} className="text-xs">
-                        {fn}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               ) : (
                 <Input
                   aria-label="Function"
@@ -851,7 +845,7 @@ function NodeEditor({
 
               <RequestPayloadEditor
                 key={`${node.id}:${node.functionName}`}
-                functionInfo={functions.find((item) => item.functionName === node.functionName)}
+                functionInfo={functionInfo}
                 value={node.requestJson}
                 onChange={(requestJson) => onUpdate({ requestJson })}
                 onValidityChange={(requestValid) => onUpdate({ requestValid })}
@@ -1026,7 +1020,14 @@ function NodeEditor({
         </div>
         <footer className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-3 border-t border-border bg-surface-0/95 px-4 py-4 backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex min-h-8 items-center gap-1.5">
-            {!isParallelGroup && (
+            {functionInfo?.source === "remote" ? (
+              <>
+                <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg text-xs" onClick={onRunChainOnce}>
+                  <Play className="mr-1.5 size-3" /> Run chain once
+                </Button>
+                <FieldInfo>Queues the whole chain on the scheduler and saves the execution history for each step.</FieldInfo>
+              </>
+            ) : !isParallelGroup && (
               <>
                 <Button
                   type="button"
@@ -1127,6 +1128,8 @@ function ChainBuilderPageInner() {
     [fns]
   );
   const chainMutation = useAddTimeTickerChain();
+  const runOnceMutation = useAddTimeTickerChain();
+  const [runOnceRequest, setRunOnceRequest] = useState<Omit<AddTimeTickerChainRequest, "executionTime"> | null>(null);
   const replaceChainMutation = useReplaceTimeTickerChain();
   const templateQuery = useDefinitions("Template", recurring ? "CronTicker" : "TimeTicker");
   const draftQuery = useDefinition(draftId);
@@ -1667,6 +1670,29 @@ function ChainBuilderPageInner() {
     setLeavePromptOpen(true);
   }
 
+  function oneTimeChainSettings(): Omit<AddTimeTickerChainRequest, "executionTime"> {
+    return {
+      root: chainNodeToRequest(root),
+      schedulePolicyName: schedulePolicyName || null,
+      blockedOccurrenceBehavior: schedulePolicyName ? (recurring ? "Skip" : blockedOccurrenceBehavior) : null,
+      missedExecutionAction,
+      maximumLatenessSeconds: missedExecutionAction === "Skip" ? maximumLatenessSeconds : null,
+    };
+  }
+
+  function reviewOneTimeRun() {
+    if (hydrationFailed || ((isEditing || existingCronId || draftId || templateId) && !prefilled)) {
+      toast.error("Load the complete chain before running it.");
+      return;
+    }
+    const error = validateParallelGroups(root) ?? validateTree(root);
+    if (error) {
+      toast.error(error);
+      return;
+    }
+    setSelectedId(null);
+    setRunOnceRequest(oneTimeChainSettings());
+  }
 
   async function handleSubmit(cronEnabled?: boolean) {
     if (isEditing && (!prefilled || hydrationFailed || !allLoaded)) {
@@ -1729,14 +1755,7 @@ function ChainBuilderPageInner() {
       const executionTime = root.scheduledAt
         ? new Date(root.scheduledAt).toISOString()
         : new Date().toISOString();
-      const body = {
-        executionTime,
-        root: chainNodeToRequest(root),
-        schedulePolicyName: schedulePolicyName || null,
-        blockedOccurrenceBehavior: schedulePolicyName ? blockedOccurrenceBehavior : null,
-        missedExecutionAction,
-        maximumLatenessSeconds: missedExecutionAction === "Skip" ? maximumLatenessSeconds : null,
-      };
+      const body = { ...oneTimeChainSettings(), executionTime };
       const result = isEditing && editId
         ? await replaceChainMutation.mutateAsync({ rootId: editId, body })
         : await chainMutation.mutateAsync(body);
@@ -1804,6 +1823,8 @@ function ChainBuilderPageInner() {
   }
   collectNodes(root);
 
+  const sdkFunctions = new Set(fns?.filter(fn => fn.source === "remote").map(fn => fn.functionName));
+  const hasSdkStep = Array.from(nodeMap.values()).some(node => node.active && sdkFunctions.has(node.functionName));
   const totalActive = countActive(root);
   const selectedNode = selectedId ? findNode(root, selectedId) : null;
   const selectedParent = selectedId ? findParent(root, selectedId) : null;
@@ -1941,16 +1962,21 @@ function ChainBuilderPageInner() {
             variant="outline"
             size="sm"
             className="h-7 text-xs"
-            onClick={() => void handleTestChain()}
+            onClick={() => hasSdkStep && !testingChain ? reviewOneTimeRun() : void handleTestChain()}
             disabled={!root.functionName || submitting || ((isEditing || !!existingCronId || !!draftId || !!templateId) && !prefilled) || hydrationFailed}
           >
             {testingChain ? (
               <Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+            ) : hasSdkStep ? (
+              <Play className="h-3 w-3 mr-1.5" />
             ) : (
               <FlaskConical className="h-3 w-3 mr-1.5" />
             )}
-            {testingChain ? "View test run" : "Test chain"}
+            {testingChain ? "View test run" : hasSdkStep ? "Run chain once" : "Test chain"}
           </Button>
+          {runOnceMutation.data && <Button asChild variant="link" size="sm" className="h-7 text-xs">
+            <Link to={`/time-tickers/${runOnceMutation.data.rootId}/flowchart`} target="_blank" rel="noreferrer">View last run</Link>
+          </Button>}
           <Button
             type="button"
             variant="gradient"
@@ -1981,6 +2007,24 @@ function ChainBuilderPageInner() {
         </div>
       </div>
 
+      <ConfirmDialog
+        open={runOnceRequest !== null}
+        onOpenChange={open => { if (!open) setRunOnceRequest(null); }}
+        title="Run this chain once?"
+        description="The scheduler will queue a one-time copy now and save each step in Time Tickers. Each SDK job runs on its registered worker."
+        confirmLabel="Queue one-time run"
+        isPending={runOnceMutation.isPending}
+        onConfirm={async () => {
+          if (!runOnceRequest) return;
+          try {
+            await runOnceMutation.mutateAsync({ ...runOnceRequest, executionTime: new Date().toISOString() });
+            setRunOnceRequest(null);
+            toast.success("One-time chain queued");
+          } catch (error) {
+            toast.error("Could not queue the chain", { description: error instanceof Error ? error.message : undefined });
+          }
+        }}
+      />
       <ChainTestResultsDialog
         open={chainTestOpen}
         result={chainTestResult}
@@ -2001,7 +2045,7 @@ function ChainBuilderPageInner() {
             </DialogDescription>
           </DialogHeader>
           <div className="rounded-lg border border-border/60 bg-surface-1/50 px-3 py-2.5 text-xs">
-            <div className="font-medium text-foreground">{root.functionName}</div>
+            <div className="font-medium text-foreground"><FunctionLabel name={root.functionName} /></div>
             <div className="mt-1 font-mono text-[11px] text-muted-foreground">
               {expression} · {timeZoneId.trim() || "UTC"}
             </div>
@@ -2573,7 +2617,6 @@ function ChainBuilderPageInner() {
           isRoot={isSelectedRoot}
           recurring={recurring}
           parallelRole={selectedParallelRole}
-          functionNames={functionNames}
           functions={fns ?? []}
           rootSchedule={isSelectedRoot ? {
             policies: schedulePolicies.data ?? [],
@@ -2595,6 +2638,7 @@ function ChainBuilderPageInner() {
             onSkipIfAlreadyRunningChange: setSkipIfAlreadyRunning,
           } : undefined}
           onUpdate={(updates) => updateNode(selectedId!, updates)}
+          onRunChainOnce={reviewOneTimeRun}
           onDeactivate={
             isSelectedRoot
               ? undefined

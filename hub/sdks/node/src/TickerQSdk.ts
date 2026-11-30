@@ -12,6 +12,7 @@ import { TickerQRemotePersistenceProvider } from './persistence/TickerQRemotePer
 import { TickerQTaskScheduler } from './worker/TickerQTaskScheduler';
 import { TickerFunctionConcurrencyGate } from './worker/TickerFunctionConcurrencyGate';
 import { SdkExecutionEndpoint } from './middleware/SdkExecutionEndpoint';
+import { NodeGrpcClient } from './worker/NodeGrpcClient';
 
 /**
  * Main entry point for the TickerQ Node.js SDK.
@@ -53,6 +54,8 @@ export class TickerQSdk {
     private readonly endpoint: SdkExecutionEndpoint;
     private readonly logger: TickerQLogger | null;
     private _started = false;
+    private _stopped = false;
+    private grpcClient?: NodeGrpcClient;
 
     constructor(
         configure: (options: TickerSdkOptions) => void,
@@ -164,9 +167,17 @@ export class TickerQSdk {
      * Start the SDK: freeze function registry and sync with Hub.
      */
     async start(): Promise<void> {
+        if (this._stopped) throw new Error('TickerQ SDK: This instance has stopped. Create a new SDK instance to restart.');
         if (this._started) return;
 
         TickerFunctionProvider.build();
+        if (this.options.coreGrpcUri) {
+            this.grpcClient = new NodeGrpcClient(this.options, this.syncService, this.endpoint, this.taskScheduler, this.logger ?? undefined);
+            await this.grpcClient.start();
+            this.httpClient.useGrpcTransport(this.grpcClient);
+            this._started = true;
+            return;
+        }
 
         this.logger?.info(
             `TickerQ SDK: Starting with ${TickerFunctionProvider.tickerFunctions.size} registered function(s)...`,
@@ -193,6 +204,9 @@ export class TickerQSdk {
         if (!await this.endpoint.shutdown(timeoutMs)) {
             throw new Error(`TickerQ SDK: Remote executions did not settle within ${timeoutMs}ms; scheduler was not disposed.`);
         }
+        this.grpcClient?.stop();
+        this._started = false;
+        this._stopped = true;
         this.logger?.info('TickerQ SDK: Stopped.');
     }
 

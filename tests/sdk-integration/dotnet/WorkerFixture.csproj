@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../samples/TickerQ.Sample.DotNetGrpcWorker/Program.cs" Link="Program.cs" />
+    <Compile Include="../../../samples/TickerQ.Sample.DotNetGrpcWorker/BillingJobs.cs" Link="BillingJobs.cs" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../hub/sdks/dotnet/TickerQ.SDK/TickerQ.SDK.csproj" />
+    <ProjectReference Include="../../../src/TickerQ/TickerQ.csproj" />
+    <ProjectReference Include="../../../src/TickerQ.SourceGenerator/TickerQ.SourceGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

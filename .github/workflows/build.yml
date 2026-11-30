@@ -141,8 +141,10 @@ jobs:
           dotnet restore src/TickerQ.Caching.StackExchangeRedis/TickerQ.Caching.StackExchangeRedis.csproj $LINE
           dotnet restore src/TickerQ.MongoDB/TickerQ.MongoDB.csproj $LINE
           dotnet restore src/TickerQ.Integrations/TickerQ.Integrations.csproj $LINE
+          dotnet restore src/TickerQ.Scripting/TickerQ.Scripting.csproj $LINE
           dotnet restore tests/TickerQ.Tests/TickerQ.Tests.csproj $LINE
           dotnet restore tests/TickerQ.Integrations.Tests/TickerQ.Integrations.Tests.csproj $LINE
+          dotnet restore tests/TickerQ.Scripting.Tests/TickerQ.Scripting.Tests.csproj $LINE
           dotnet restore tests/TickerQ.EntityFrameworkCore.Tests/TickerQ.EntityFrameworkCore.Tests.csproj $LINE
           dotnet restore tests/TickerQ.Caching.StackExchangeRedis.Tests/TickerQ.Caching.StackExchangeRedis.Tests.csproj $LINE
           dotnet restore tests/TickerQ.SourceGenerator.Tests/TickerQ.SourceGenerator.Tests.csproj $LINE
@@ -159,8 +161,12 @@ jobs:
           dotnet build src/TickerQ.Caching.StackExchangeRedis/TickerQ.Caching.StackExchangeRedis.csproj --configuration Release $LINE
           dotnet build src/TickerQ.MongoDB/TickerQ.MongoDB.csproj --configuration Release $LINE
           dotnet build src/TickerQ.Integrations/TickerQ.Integrations.csproj --configuration Release $LINE
+          dotnet build src/TickerQ.Scripting/TickerQ.Scripting.csproj --configuration Release $LINE
+          dotnet build hub/remoteExecutor/TickerQ.RemoteExecutor/TickerQ.RemoteExecutor.csproj --configuration Release $LINE
+          dotnet build hub/sdks/dotnet/TickerQ.SDK/TickerQ.SDK.csproj --configuration Release $LINE
           dotnet build tests/TickerQ.Tests/TickerQ.Tests.csproj --configuration Release $LINE
           dotnet build tests/TickerQ.Integrations.Tests/TickerQ.Integrations.Tests.csproj --configuration Release $LINE
+          dotnet build tests/TickerQ.Scripting.Tests/TickerQ.Scripting.Tests.csproj --configuration Release $LINE
           dotnet build tests/TickerQ.EntityFrameworkCore.Tests/TickerQ.EntityFrameworkCore.Tests.csproj --configuration Release $LINE
           dotnet build tests/TickerQ.Caching.StackExchangeRedis.Tests/TickerQ.Caching.StackExchangeRedis.Tests.csproj --configuration Release $LINE
           dotnet build tests/TickerQ.SourceGenerator.Tests/TickerQ.SourceGenerator.Tests.csproj --configuration Release $LINE
@@ -169,6 +175,7 @@ jobs:
         run: |
           dotnet test tests/TickerQ.Tests/ --configuration Release --no-build $LINE
           dotnet test tests/TickerQ.Integrations.Tests/ --configuration Release --no-build $LINE
+          dotnet test tests/TickerQ.Scripting.Tests/ --configuration Release --no-build $LINE
           dotnet test tests/TickerQ.EntityFrameworkCore.Tests/ --configuration Release --no-build $LINE
           dotnet test tests/TickerQ.Caching.StackExchangeRedis.Tests/ --configuration Release --no-build -p:IsTestProject=true $LINE
           dotnet test tests/TickerQ.SourceGenerator.Tests/ --configuration Release --no-build $LINE
@@ -192,6 +199,9 @@ jobs:
           dotnet pack src/TickerQ.Caching.StackExchangeRedis/TickerQ.Caching.StackExchangeRedis.csproj --configuration Release --output ./nupkgs $LINE
           dotnet pack src/TickerQ.MongoDB/TickerQ.MongoDB.csproj --configuration Release --output ./nupkgs $LINE
           dotnet pack src/TickerQ.Integrations/TickerQ.Integrations.csproj --configuration Release --output ./nupkgs $LINE
+          dotnet pack src/TickerQ.Scripting/TickerQ.Scripting.csproj --configuration Release --output ./nupkgs $LINE
+          dotnet pack hub/remoteExecutor/TickerQ.RemoteExecutor/TickerQ.RemoteExecutor.csproj --configuration Release --output ./nupkgs $LINE
+          dotnet pack hub/sdks/dotnet/TickerQ.SDK/TickerQ.SDK.csproj --configuration Release --output ./nupkgs $LINE
 
       - name: Verify installed packages and NativeAOT consumers
         env:

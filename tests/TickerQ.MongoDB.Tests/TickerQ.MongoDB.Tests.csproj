@@ -34,6 +34,7 @@
     <ProjectReference Include="..\..\src\TickerQ.MongoDB\TickerQ.MongoDB.csproj" />
     <ProjectReference Include="..\..\src\TickerQ.Dashboard\TickerQ.Dashboard.csproj" />
     <ProjectReference Include="..\..\src\TickerQ.Integrations\TickerQ.Integrations.csproj" />
+    <ProjectReference Include="..\..\src\TickerQ.Scripting\TickerQ.Scripting.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +43,8 @@
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/CronChainContract.cs" Link="Shared/CronChainContract.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Shared/PromiseStateStoreContract.cs" Link="Shared/PromiseStateStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/WorkerRunStoreContract.cs" Link="Shared/WorkerRunStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/ScriptStoreContract.cs" Link="Shared/ScriptStoreContract.cs" /></ItemGroup>
   <ItemGroup>
     <!-- The Dashboard API suite, run against this provider's database in Docker. -->
     <Compile Include="../Shared/DashboardApi/*.cs" LinkBase="Shared/DashboardApi" />

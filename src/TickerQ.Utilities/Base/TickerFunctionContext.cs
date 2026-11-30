@@ -17,6 +17,7 @@ public class TickerFunctionContext<TRequest> : TickerFunctionContext
     {
         Request = request;
         Id = tickerFunctionContext.Id;
+        RunId = tickerFunctionContext.RunId;
         AcquisitionToken = tickerFunctionContext.AcquisitionToken;
         IsRemoteCallbackExecution = tickerFunctionContext.IsRemoteCallbackExecution;
         RuntimePartitionKey = tickerFunctionContext.RuntimePartitionKey;
@@ -55,10 +56,21 @@ public class TickerFunctionContext
     /// <summary>A shared progress sink and the per-execution state it reports for.</summary>
     internal ITickerProgressReporter ProgressTarget { get; set; }
     internal object ProgressState { get; set; }
+    /// <summary>Identity of this run, shared by its retry attempts.</summary>
+    public Guid RunId { get; internal set; }
+    internal bool WorkerRetryCountReported { get; private set; }
+    internal void AcceptWorkerRetryCount(int count)
+    {
+        if (count < RetryCount || count > Math.Max(Retries, RetryCount))
+            throw new InvalidOperationException("Worker reported an attempt outside its assigned retry budget.");
+        RetryCount = count;
+        WorkerRetryCountReported = true;
+    }
     public Guid Id { get; internal set; }
     /// <summary>Persistence acquisition generation used only by remote transports for fencing.</summary>
     internal Guid? AcquisitionToken { get; set; }
     /// <summary>True only after an authenticated remote callback outcome was accepted.</summary>
+    internal Func<Task> WorkerRunCommitted { get; set; }
     internal bool IsRemoteCallbackExecution { get; set; }
     internal string RuntimePartitionKey { get; set; }
     /// <summary>Immutable durable cleanup intent attached only after an authenticated Node outcome.</summary>

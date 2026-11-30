@@ -11,6 +11,7 @@ using TickerQ.EntityFrameworkCore.Entities;
 using TickerQ.Utilities.Infrastructure;
 using TickerQ.Utilities;
 using TickerQ.Utilities.Entities;
+using TickerQ.Utilities.Entities.BaseEntity;
 using TickerQ.Utilities.Enums;
 using TickerQ.Utilities.Interfaces;
 using TickerQ.Utilities.Models;
@@ -190,6 +191,15 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
                 }, cancellationToken).ConfigureAwait(false);
         }
 
+        private void BindDetachedTickerToPartition(BaseTickerEntity ticker)
+        {
+            if (!string.IsNullOrEmpty(ticker.ApplicationNamespaceKey) &&
+                !StringComparer.Ordinal.Equals(ticker.ApplicationNamespaceKey, TickerQRuntimePartition.LegacyGlobal.StorageKey) &&
+                !StringComparer.Ordinal.Equals(ticker.ApplicationNamespaceKey, _runtimePartitionKey))
+                throw new InvalidOperationException("A detached EF runtime graph cannot be redirected from another application partition.");
+            ticker.ApplicationNamespaceKey = _runtimePartitionKey;
+        }
+
         public async Task<int> UpdateTimeTickers(TTimeTicker[] timeTickers, CancellationToken cancellationToken = default)
         {
             if (!TryFlattenTimeTickerGraph(timeTickers, out var graph))
@@ -199,15 +209,7 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
                 async (dbContext, ct) =>
                 {
                     foreach (var ticker in graph)
-                    {
-                        if (!string.IsNullOrEmpty(ticker.ApplicationNamespaceKey)
-                            && !StringComparer.Ordinal.Equals(
-                                ticker.ApplicationNamespaceKey, TickerQRuntimePartition.LegacyGlobal.StorageKey)
-                            && !StringComparer.Ordinal.Equals(ticker.ApplicationNamespaceKey, _runtimePartitionKey))
-                            throw new InvalidOperationException(
-                                "A detached EF runtime graph cannot be redirected from another application partition.");
-                        ticker.ApplicationNamespaceKey = _runtimePartitionKey;
-                    }
+                        BindDetachedTickerToPartition(ticker);
 
                     var ids = graph.Select(x => x.Id).ToArray();
                     var currentRows = await dbContext.Set<TTimeTicker>().AsNoTracking()
@@ -215,7 +217,7 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
                         .Where(EfPredicateBuilder.Contains<TTimeTicker, Guid>(ids, x => x.Id))
                         .ToDictionaryAsync(x => x.Id, ct).ConfigureAwait(false);
                     if (currentRows.Count != ids.Length ||
-                        graph.Any(incoming => !TimeTickerConfigurationSnapshot.Matches(currentRows[incoming.Id], incoming)))
+                        graph.Any(incoming => !TimeTickerConfigurationSnapshot.TryBindForUpdate(currentRows[incoming.Id], incoming)))
                         return 0;
 
                     foreach (var ticker in graph)
@@ -932,7 +934,9 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
                 {
                     if (!currentRows.TryGetValue(ticker.Id, out var current))
                         continue;
+                    BindDetachedTickerToPartition(ticker);
                     var priorRevision = current.DefinitionRevision;
+                    ticker.CreatedAt = current.CreatedAt;
                     dbContext.Entry(current).CurrentValues.SetValues(ticker);
                     current.DefinitionRevision = Math.Max(1, priorRevision + 1);
                     ticker.DefinitionRevision = current.DefinitionRevision;
@@ -1146,16 +1150,22 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
             }, cancellationToken).ConfigureAwait(false);
         }
 
-        public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
+        public Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
             Guid occurrenceId, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireCronOccurrenceOnDemandWithRequestAsync(occurrenceId, executionTime, null, cancellationToken);
+
+        public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandWithRequestAsync(
+            Guid occurrenceId, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             return await ExecuteRunnableAdmissionAsync(
                 (CronTickerOccurrenceEntity<TCronTicker>)null, async (dbContext, ct) =>
             {
+                var replacement = request?.Payload.ToArray();
+                var expectedFunction = request?.Function;
                 var now = _clock.UtcNow;
                 var acquisitionToken = Guid.NewGuid();
                 var affected = await WhereCronDefinitionIsCurrent(
-                        dbContext.Set<CronTickerOccurrenceEntity<TCronTicker>>(), dbContext)
+                        dbContext.Set<CronTickerOccurrenceEntity<TCronTicker>>(), dbContext, expectedFunction)
                     .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
                                 x.Id == occurrenceId && x.ChainRootId == null)
                     .Where(x => x.Status == TickerStatus.Idle ||
@@ -1169,6 +1179,7 @@ namespace TickerQ.EntityFrameworkCore.Infrastructure
                                  x.AcquisitionToken == null &&
                                  (x.LeaseUntil == null || x.LeaseUntil <= now)))
                     .ExecuteUpdateAsync(setter => setter
+                        .SetProperty(x => x.RequestOverride, x => replacement ?? x.RequestOverride)
                         .SetProperty(x => x.ExecutionTime, executionTime)
                         .SetProperty(x => x.Status, TickerStatus.InProgress)
                         .SetProperty(x => x.LockHolder, _lockHolder)

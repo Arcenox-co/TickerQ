@@ -106,7 +106,7 @@ class LicensePolicyTests(unittest.TestCase):
         publish_workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text()
 
         self.assertIn("npm ci --include=dev", build_workflow)
-        # The npm SDK (@tickerq/sdk) is not released.
+        # The dedicated Node.js SDK workflow owns npm releases.
         self.assertNotIn("npm-package", build_workflow)
         self.assertNotIn("npm-package", publish_workflow)
         self.assertNotIn("npm publish", publish_workflow)
@@ -198,6 +198,10 @@ class LicensePolicyTests(unittest.TestCase):
             (ROOT / "licenses" / "public-master-v1.0.sha256").read_text().strip(),
             r"\A[0-9a-f]{64}\Z",
         )
+
+    def test_python_sdk_includes_canonical_agreement(self) -> None:
+        package_dir = ROOT / "hub" / "sdks" / "python"
+        self.assertEqual((ROOT / "LICENSE.md").read_bytes(), (package_dir / "LICENSE.md").read_bytes())
 
     def test_node_package_designates_commercial_terms(self) -> None:
         package_dir = ROOT / "hub" / "sdks" / "node"

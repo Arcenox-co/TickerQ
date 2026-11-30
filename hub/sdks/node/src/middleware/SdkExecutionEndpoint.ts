@@ -1,3 +1,5 @@
+import type { NodeExecutionLogs } from '../worker/NodeExecutionLogs';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createHash, randomUUID } from 'crypto';
 import { generateResponseSignature, validateSignature } from '../utils/TickerQSignature';
@@ -40,7 +42,7 @@ interface ReplayEntry { digest: string; identityKey: string; at: number }
 interface FinalizedTombstone { identity: ExecutionIdentity; expiresAt: number }
 
 function buildFunctionContext(context: RemoteExecutionContext, resultContract?: TickerFunctionResultContractInfo): TickerFunctionContext<unknown> & { readonly resultSink: FunctionResultSink } {
-    return createFunctionContext(context, context.hasRequest ? context.request : undefined,
+    return createFunctionContext(context, context.hasRequest ? structuredClone(context.request) : undefined,
         resultContract ? { contractId: resultContract.fingerprint, contractType: resultContract.typeName, mediaType: resultContract.mediaType } : undefined);
 }
 function buildInternalContext(context: RemoteExecutionContext, registration: { priority: TickerTaskPriority; maxConcurrency: number }): InternalFunctionContext {
@@ -58,10 +60,26 @@ function serializeException(err: unknown): string {
 
 /** Exact-byte authenticated callback endpoint with replay-safe retained execution outcomes. */
 export class SdkExecutionEndpoint {
+    /** Runs the existing authenticated, fenced execution protocol over a gRPC frame. */
+    async handleGrpc(call: { path: string; body: Buffer; headers: Record<string, string> }): Promise<{ status: number; body: Buffer; headers: Record<string, string> }> {
+        const kind = call.path.slice(call.path.lastIndexOf('/') + 1);
+        if (!['execute', 'cancel', 'finalize'].includes(kind) || call.body.length > MaxRequestBodyBytes)
+            throw new Error('Invalid Node gRPC execution frame.');
+        const auth = this.authenticate(call.headers, call.path, call.body);
+        if (auth.error) throw new Error('Invalid Node gRPC execution signature.');
+        const result = await this.dispatch(kind as 'execute' | 'cancel' | 'finalize', call.body, auth.nonce!, call.path);
+        const timestamp = Math.floor(Date.now() / 1000);
+        return { ...result, headers: {
+            'x-response-timestamp': String(timestamp), 'x-request-nonce': auth.nonce!,
+            'x-tickerq-signature': generateResponseSignature(this.options.webhookSignature!, result.status, call.path, timestamp, auth.nonce!, result.body),
+        } };
+    }
     private readonly executions = new Map<string, ExecutionRecord>();
     private readonly finalized = new Map<string, FinalizedTombstone>();
     private readonly replay = new Map<string, ReplayEntry>();
     private stopping = false;
+    executionLogs?: NodeExecutionLogs;
+    retryScheduled?: (dispatchId: string, attempt: number, delaySeconds: number) => void;
     constructor(private readonly options: TickerSdkOptions, private readonly syncService: TickerQFunctionSyncService,
         private readonly scheduler: TickerQTaskScheduler, private readonly concurrencyGate: TickerFunctionConcurrencyGate,
         private readonly persistenceProvider: TickerQRemotePersistenceProvider, private readonly logger: TickerQLogger | null = null) {}
@@ -109,11 +127,20 @@ export class SdkExecutionEndpoint {
         const active = [...this.executions.values()]
             .filter(x => x.state === 'active' || x.state === 'cancelPending')
             .map(x => x.completion.catch(() => undefined));
-        const settled = await Promise.race([
-            Promise.all(active).then(() => true),
-            new Promise<boolean>(resolve => setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()))),
-        ]);
-        if (!settled) return false;
+        if (active.length > 0) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                const settled = await Promise.race([
+                    Promise.all(active).then(() => true),
+                    new Promise<boolean>(resolve => {
+                        timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+                    }),
+                ]);
+                if (!settled) return false;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
         const drained = await this.scheduler.waitForRunningTasks(Math.max(0, deadline - Date.now()));
         if (!drained) return false;
         this.scheduler.dispose();
@@ -269,7 +296,24 @@ export class SdkExecutionEndpoint {
         return new Promise((resolve, reject) => {
             this.scheduler.queueAsync(async schedulerSignal => {
                 const linked = linkAbortSignals(schedulerSignal, signal);
-                resolve(await this.executeAndReturnOutcome(context, registration, functionContext, semaphore, linked.signal));
+                let attempt = context.retryCount;
+                let outcome = await this.executeAndReturnOutcome(context, registration, functionContext, semaphore, linked.signal);
+                const retries = context.retries ?? 0;
+                while (outcome.status === TickerStatus.Failed && attempt < retries && !linked.signal.aborted) {
+                    const intervals = context.retryIntervals ?? [];
+                    const seconds = intervals[Math.min(attempt, intervals.length - 1)] ?? 30;
+                    attempt += 1;
+                    this.retryScheduled?.(context.executionId, attempt, seconds);
+                    try { await delay(Math.min(seconds, 2147483) * 1000, undefined, { signal: linked.signal }); }
+                    catch (error) {
+                        if (!linked.signal.aborted) throw error;
+                        resolve(cancelledOutcome({ ...context, retryCount: attempt }, registration, error));
+                        return;
+                    }
+                    const next = { ...context, retryCount: attempt };
+                    outcome = await this.executeAndReturnOutcome(next, registration, buildFunctionContext(next, registration.resultContract), semaphore, linked.signal);
+                }
+                resolve(outcome);
             }, registration.priority, signal).catch(err => {
                 if (signal.aborted) resolve(cancelledOutcome(context, registration, err)); else reject(err);
             });
@@ -281,7 +325,14 @@ export class SdkExecutionEndpoint {
             if (signal.aborted) throw abortError();
             if (semaphore) release = await semaphore.acquire(signal);
             if (signal.aborted) throw abortError();
-            await registration.delegate(functionContext, signal);
+            if (this.executionLogs) {
+                await this.executionLogs.run(context, logger => {
+                    functionContext.logger = logger;
+                    return registration.delegate(functionContext, signal);
+                });
+            } else {
+                await registration.delegate(functionContext, signal);
+            }
             if (signal.aborted) throw abortError();
             internal.status = context.isDue ? TickerStatus.DueDone : TickerStatus.Done;
             internal.parametersToUpdate = ['Status','ElapsedTime','ExecutedAt','ResultEnvelope'];

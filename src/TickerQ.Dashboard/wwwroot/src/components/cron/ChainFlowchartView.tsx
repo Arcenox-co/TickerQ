@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FunctionLabel, FunctionOrigin } from "@/components/cron/FunctionLabel";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ChainDeleteBehaviorControl } from "@/components/cron/ChainDeleteBehaviorControl";
@@ -28,17 +29,7 @@ import { LockHolderValue } from "@/components/cron/LockHolderValue";
 import { JobPayloadDetails } from "@/components/cron/JobPayloadDetails";
 import { resolveChainLockHolder } from "@/lib/cron/lock-holder";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogMedia,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { JobRequestDialog } from "./JobRequestDialog";
 import { useChainTickers, useRetryTimeTickerFromHere } from "@/services/hooks";
 import {
   aggregateBranchSubtreeStatus,
@@ -61,6 +52,7 @@ import {
 import { formatAbsolute, formatDuration, relativeTime } from "@/lib/cron/format";
 import { computeRetryImpact } from "@/lib/cron/retry-impact";
 import { investigationExecutionId } from "@/lib/assistant-investigation";
+import { FunctionDirectory, functionOption } from "@/lib/function-presentation";
 import { isAssistantEnabled } from "@/lib/runtime-config";
 import { useTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
@@ -194,6 +186,7 @@ export function ChainFlowchartView({
   backLabel: suppliedBackLabel,
 }: ChainFlowchartViewProps) {
   const navigate = useNavigate();
+  const functions = useContext(FunctionDirectory);
   const backLabel = suppliedBackLabel ?? (from === "cron-tickers" ? "Back to occurrences" : from === "executions" ? "Back to Executions" : "Back to list");
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -853,6 +846,7 @@ export function ChainFlowchartView({
               const isIntegratedGroup = isParallelGroup &&
                 stages.some(stage => stage.groupId === t.id);
               if (isIntegratedGroup) return null;
+              const origin = functionOption(t.functionName, functions.get(t.functionName));
               const at = t.functionName?.indexOf("@") ?? -1;
               const lastDot = at < 0 ? t.functionName?.lastIndexOf(".") ?? -1 : -1;
               const bare = isParallelGroup
@@ -919,7 +913,7 @@ export function ChainFlowchartView({
                         <GitMerge className="h-3 w-3 text-workflow-sync shrink-0" />
                       )}
                       <span className="font-mono text-[11px] font-semibold truncate text-foreground">
-                        {bare || "(unset)"}
+                        {(origin.secondary ? origin.label : bare) || "(unset)"}
                       </span>
                       <StatusBadge
                         status={t.status}
@@ -930,7 +924,9 @@ export function ChainFlowchartView({
                       className="text-[9px] text-muted-foreground/55 font-mono truncate mb-1"
                       title={t.functionName || undefined}
                     >
-                      {nodeName}
+                      {origin.secondary && origin.badge
+                        ? <FunctionOrigin runtime={origin.badge} worker={origin.secondary} />
+                        : nodeName}
                     </div>
                     {t.description && t.description.trim().length > 0 && (
                       <p
@@ -1083,7 +1079,7 @@ export function ChainFlowchartView({
                 <span className="font-mono font-medium truncate">
                   {selectedNode.ticker.functionName === PARALLEL_GROUP_FUNCTION
                     ? "Group"
-                    : selectedNode.ticker.functionName}
+                    : <FunctionLabel name={selectedNode.ticker.functionName} />}
                 </span>
                 <StatusBadge
                   status={selectedNode.ticker.status}
@@ -1162,109 +1158,84 @@ export function ChainFlowchartView({
                 </Button>
               )}
               {!isReadOnly && retryImpact && (
-                <AlertDialog open={retryDialogOpen} onOpenChange={setRetryDialogOpen}>
-                  <AlertDialogContent className="sm:max-w-md">
-                    <AlertDialogHeader>
-                      <AlertDialogMedia className="bg-primary/10 text-primary">
-                        <RotateCcw />
-                      </AlertDialogMedia>
-                      <AlertDialogTitle>
-                        {selectedIsGroup ? "Retry this group?" : "Retry from this job?"}
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {selectedIsGroup
-                          ? "TickerQ keeps the existing chain and job IDs, reruns every job in this group, then re-evaluates its outcome jobs."
-                          : "TickerQ keeps the existing chain and job IDs, then re-evaluates the affected path from this point."}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-
-                    <div className="space-y-2 rounded-lg border border-border/70 bg-surface-1/70 p-3 text-xs">
-                      <div className="flex items-start justify-between gap-4">
-                        <span className="text-muted-foreground">
-                          {selectedIsGroup ? "Selected group" : "Selected job"}
-                        </span>
-                        <span className="max-w-[230px] truncate text-right font-mono font-medium" title={selectedIsGroup ? "Group" : retryImpact.selectedJobName}>
-                          {selectedIsGroup ? "Group" : retryImpact.selectedJobName}
-                        </span>
-                      </div>
-                      <div className="flex items-start justify-between gap-4">
-                        <span className="text-muted-foreground">
-                          {selectedIsGroup ? "Group execution" : "Downstream tree"}
-                        </span>
-                        <span className="text-right font-medium">
-                          {retryImpact.downstreamJobCount === 0
-                            ? "No child jobs affected"
-                            : `${retryImpact.downstreamJobCount} ${retryImpact.downstreamJobCount === 1 ? "job" : "jobs"} reset`}
-                        </span>
-                      </div>
-                      <div className="flex items-start justify-between gap-4">
-                        <span className="text-muted-foreground">Group outcomes</span>
-                        <span className="text-right font-medium">
-                          {retryImpact.recalculatedGroupCount === 0
-                            ? "Not affected"
-                            : selectedIsGroup
-                              ? "Re-evaluated after the group settles"
-                              : `${retryImpact.additionalOutcomeJobCount} additional ${retryImpact.additionalOutcomeJobCount === 1 ? "job" : "jobs"} re-evaluated`}
-                        </span>
-                      </div>
-                      {retryImpact.reusedGroupedBranchCount > 0 && (
-                        <div className="flex items-start justify-between gap-4">
-                          <span className="text-muted-foreground">Settled group branches</span>
-                          <span className="text-right font-medium">
-                            {retryImpact.reusedGroupedBranchCount} reused
-                          </span>
-                        </div>
-                      )}
+                <JobRequestDialog open={retryDialogOpen} onOpenChange={setRetryDialogOpen}
+                  id={selectedNode.ticker.id} functionName={selectedNode.ticker.functionName}
+                  title={selectedIsGroup ? "Retry this group?" : "Retry from this job?"}
+                  description={selectedIsGroup
+                    ? "Runs every job in this group again and re-evaluates its outcome jobs using their existing IDs."
+                    : "Runs this job and the affected path again using their existing IDs."}
+                  dismissLabel="Keep current result"
+                  confirmLabel={selectedIsGroup ? "Retry group" : retryImpact.affectedJobIds.length === 1 ? "Retry job" : "Retry affected path"}
+                  isPending={retryMutation.isPending}
+                  onConfirm={async target => {
+                    try {
+                      const result = await retryMutation.mutateAsync(target);
+                      setRetryDialogOpen(false);
+                      toast.success(selectedIsGroup ? "Group retry started" : "Chain retry started from this job", {
+                        description: retryImpact.affectedJobIds.length === 1
+                          ? "No other jobs were reset."
+                          : `${retryImpact.affectedJobIds.length} jobs will be re-evaluated.`,
+                      });
+                      navigate(`/time-tickers/${result.id}/flowchart`);
+                    } catch (error) {
+                      toast.error(selectedIsGroup ? "Could not retry this group" : "Could not retry from this job", {
+                        description: error instanceof Error ? error.message : undefined,
+                      });
+                    }
+                  }}>
+                  <div className="space-y-2 rounded-lg border border-border/70 bg-surface-1/70 p-3 text-xs">
+                    <div className="flex items-start justify-between gap-4">
+                      <span className="text-muted-foreground">
+                        {selectedIsGroup ? "Selected group" : "Selected job"}
+                      </span>
+                      <span className="max-w-[230px] truncate text-right font-mono font-medium" title={selectedIsGroup ? "Group" : retryImpact.selectedJobName}>
+                        {selectedIsGroup ? "Group" : retryImpact.selectedJobName}
+                      </span>
                     </div>
-
-                    <div className="text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground/85">Runs again: </span>
-                      {retryImpact.affectedJobNames.slice(0, 4).join(", ")}
-                      {retryImpact.affectedJobNames.length > 4 &&
-                        ` and ${retryImpact.affectedJobNames.length - 4} more`}
+                    <div className="flex items-start justify-between gap-4">
+                      <span className="text-muted-foreground">
+                        {selectedIsGroup ? "Group execution" : "Downstream tree"}
+                      </span>
+                      <span className="text-right font-medium">
+                        {retryImpact.downstreamJobCount === 0
+                          ? "No child jobs affected"
+                          : `${retryImpact.downstreamJobCount} ${retryImpact.downstreamJobCount === 1 ? "job" : "jobs"} reset`}
+                      </span>
                     </div>
+                    <div className="flex items-start justify-between gap-4">
+                      <span className="text-muted-foreground">Group outcomes</span>
+                      <span className="text-right font-medium">
+                        {retryImpact.recalculatedGroupCount === 0
+                          ? "Not affected"
+                          : selectedIsGroup
+                            ? "Re-evaluated after the group settles"
+                            : `${retryImpact.additionalOutcomeJobCount} additional ${retryImpact.additionalOutcomeJobCount === 1 ? "job" : "jobs"} re-evaluated`}
+                      </span>
+                    </div>
+                    {retryImpact.reusedGroupedBranchCount > 0 && (
+                      <div className="flex items-start justify-between gap-4">
+                        <span className="text-muted-foreground">Settled group branches</span>
+                        <span className="text-right font-medium">
+                          {retryImpact.reusedGroupedBranchCount} reused
+                        </span>
+                      </div>
+                    )}
+                  </div>
 
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={retryMutation.isPending}>Keep current result</AlertDialogCancel>
-                      <AlertDialogAction
-                        disabled={retryMutation.isPending}
-                        onClick={() => {
-                          retryMutation.mutate(selectedNode.ticker.id, {
-                            onSuccess: result => {
-                              toast.success(selectedIsGroup
-                                ? "Group retry started"
-                                : "Chain retry started from this job", {
-                                description: retryImpact.affectedJobIds.length === 1
-                                  ? "No other jobs were reset."
-                                  : `${retryImpact.affectedJobIds.length} jobs will be re-evaluated.`,
-                              });
-                              navigate(`/time-tickers/${result.id}/flowchart`);
-                            },
-                            onError: error => toast.error(selectedIsGroup
-                              ? "Could not retry this group"
-                              : "Could not retry from this job", {
-                              description: error instanceof Error ? error.message : undefined,
-                            }),
-                          });
-                        }}
-                      >
-                        {retryMutation.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                        {selectedIsGroup
-                          ? "Retry group"
-                          : retryImpact.affectedJobIds.length === 1
-                            ? "Retry job"
-                            : "Retry affected path"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground/85">Runs again: </span>
+                    {retryImpact.affectedJobNames.slice(0, 4).join(", ")}
+                    {retryImpact.affectedJobNames.length > 4 &&
+                      ` and ${retryImpact.affectedJobNames.length - 4} more`}
+                  </div>
+                </JobRequestDialog>
               )}
             </div>
             <Detail label={selectedIsGroup ? "Type" : "Function"}>
               <span className="font-mono">
                 {selectedIsGroup
                   ? "Durable group coordinator"
-                  : selectedNode.ticker.functionName || "—"}
+                  : <FunctionLabel name={selectedNode.ticker.functionName || "—"} />}
               </span>
             </Detail>
             <Detail label={selectedIsGroup ? "Group status" : "Status"}>
@@ -1312,7 +1283,7 @@ export function ChainFlowchartView({
                       <span className="block truncate font-medium text-foreground/85 group-hover/parent:text-primary">
                         {selectedParent?.ticker.functionName === PARALLEL_GROUP_FUNCTION
                           ? "Group"
-                          : selectedParent?.ticker.functionName || "Parent job"}
+                          : <FunctionLabel name={selectedParent?.ticker.functionName || "Parent job"} />}
                       </span>
                       <span className="block break-all font-mono text-[9px] text-muted-foreground/65">
                         {selectedNode.ticker.parentId}

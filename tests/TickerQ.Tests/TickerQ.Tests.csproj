@@ -44,4 +44,6 @@
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/CronChainContract.cs" Link="Shared/CronChainContract.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Shared/PromiseStateStoreContract.cs" Link="Shared/PromiseStateStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/WorkerRunStoreContract.cs" Link="Shared/WorkerRunStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/ScriptStoreContract.cs" Link="Shared/ScriptStoreContract.cs" /></ItemGroup>
 </Project>

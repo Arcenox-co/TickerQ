@@ -1,0 +1,16 @@
+{
+  "name": "Scripts.Reports.DailySummary",
+  "description": "Builds a per-department daily summary; a cron candidate that uses the tq-text library.",
+  "requestRequired": false,
+  "libraries": ["tq-text"],
+  "timeoutSeconds": 20,
+  "maxConcurrency": 1,
+  "requestSchemaJson": {
+    "type": "object",
+    "properties": {
+      "date": { "type": "string", "description": "YYYY-MM-DD; defaults to the scheduled day", "examples": ["2026-11-20"] },
+      "departments": { "type": "array", "items": { "type": "string" }, "examples": [["sales", "support"]] }
+    },
+    "additionalProperties": false
+  }
+}

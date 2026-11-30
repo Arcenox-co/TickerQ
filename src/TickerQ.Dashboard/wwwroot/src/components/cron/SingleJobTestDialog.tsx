@@ -1,3 +1,4 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { Loader2, TestTube2 } from "lucide-react";
 
 import {
@@ -51,7 +52,7 @@ export function SingleJobTestDialog({
             <TestTube2 className="h-4 w-4 text-primary" /> Test run
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            Executes <span className="font-mono text-foreground">{functionName}</span> without saving
+            Executes <span className="font-mono text-foreground"><FunctionLabel name={functionName} /></span> without saving
             a ticker or occurrence. This is a real function invocation and may change application data or call external services.
           </DialogDescription>
         </DialogHeader>

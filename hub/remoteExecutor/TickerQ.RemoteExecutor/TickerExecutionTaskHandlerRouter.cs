@@ -61,6 +61,15 @@ internal sealed class TickerExecutionTaskHandlerRouter : ITickerExecutionTaskHan
             context, isDue, registeredSource, cancellationToken);
     }
 
+    public Task<TickerWorkerExecutionResult> ExecuteWorkerTaskAsync(
+        InternalFunctionContext context, bool isDue, CancellationToken cancellationToken = default)
+        => (ResolveLocalHandler() ?? (ITickerExecutionTaskHandler)_remoteHandler)
+            .ExecuteWorkerTaskAsync(context, isDue, cancellationToken);
+
+    public Task ExecuteTestChainAsync(InternalFunctionContext context, CancellationToken cancellationToken = default)
+        => (ResolveLocalHandler() ?? (ITickerExecutionTaskHandler)_remoteHandler)
+            .ExecuteTestChainAsync(context, cancellationToken);
+
     private ITickerExecutionTaskHandler? ResolveLocalHandler()
     {
         if (_localHandler != null)

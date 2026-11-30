@@ -1,0 +1,20 @@
+{
+  "name": "Scripts.Orders.SendReminder",
+  "description": "Sends a payment reminder for an unpaid order through an HTTP API (httpbin.org in the sample).",
+  "requestRequired": true,
+  "libraries": [],
+  "timeoutSeconds": 30,
+  "maxConcurrency": 4,
+  "requestSchemaJson": {
+    "type": "object",
+    "properties": {
+      "orderId": { "type": "string", "description": "The order to remind about", "examples": ["ORD-1001"] },
+      "customerEmail": { "type": "string", "format": "email", "examples": ["ada@example.com"] },
+      "amountDue": { "type": "number", "minimum": 0, "examples": [130] },
+      "currency": { "type": "string", "default": "EUR", "examples": ["EUR"] },
+      "dryRun": { "type": "boolean", "default": false, "description": "Compose the message without calling the API" }
+    },
+    "required": ["orderId", "customerEmail", "amountDue"],
+    "additionalProperties": false
+  }
+}

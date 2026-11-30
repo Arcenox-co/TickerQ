@@ -1,3 +1,4 @@
+import type { JobRequestTarget } from "./dashboard-api";
 import { isChainActive } from "@/lib/cron/chain-summary";
 import { useEffect } from "react";
 import {
@@ -68,6 +69,8 @@ export const qk = {
   timeTickerResult: (id: string) => ["time-tickers", id, "result"] as const,
   cronOccurrenceRequest: (id: string) =>
     ["cron-occurrences", id, "request"] as const,
+  cronOccurrenceResult: (id: string) =>
+    ["cron-occurrences", id, "result"] as const,
   chainTickers: (rootId: string) => ["chain-tickers", rootId] as const,
   definitions: (kind?: SavedTickerDefinitionKind, target?: SavedTickerDefinitionTarget) =>
     ["definitions", kind ?? "all", target ?? "all"] as const,
@@ -79,6 +82,10 @@ export const qk = {
   promiseJobs: (id: string) => ["promises", id, "jobs"] as const,
   promiseAnalytics: (id: string | null, days: number, offsetMinutes: number) =>
     ["promises", "analytics", id ?? "all", days, offsetMinutes] as const,
+  // All under "scripts" so one ScriptsChanged hint refreshes the list, every open detail and the libraries.
+  scripts: ["scripts"] as const,
+  script: (id: string) => ["scripts", id] as const,
+  scriptLibraries: ["scripts", "libraries"] as const,
 };
 
 type QO<T> = Omit<UseQueryOptions<T>, "queryKey" | "queryFn">;
@@ -185,6 +192,31 @@ export function usePromiseAnalytics(id: string | null, days: number, offsetMinut
     queryKey: qk.promiseAnalytics(id, days, offsetMinutes),
     queryFn: ({ signal }) => dashboardApi.getPromiseAnalytics(id, days, offsetMinutes, signal),
     refetchInterval: 60_000,
+  });
+}
+
+/** The scripts list with capabilities and whether this user may change them. Pass `enabled: false` when the host has no scripting. */
+export function useScripts(enabled = true) {
+  return useQuery({
+    queryKey: qk.scripts,
+    queryFn: ({ signal }) => dashboardApi.getScripts(signal),
+    enabled,
+  });
+}
+
+export function useScript(id: string | null) {
+  return useQuery({
+    queryKey: qk.script(id ?? ""),
+    queryFn: ({ signal }) => dashboardApi.getScript(id!, signal),
+    enabled: !!id,
+  });
+}
+
+export function useScriptLibraries(enabled = true) {
+  return useQuery({
+    queryKey: qk.scriptLibraries,
+    queryFn: ({ signal }) => dashboardApi.getScriptLibraries(signal),
+    enabled,
   });
 }
 
@@ -359,10 +391,25 @@ export function useCronOccurrenceRequest(id: string | null, enabled = true) {
   });
 }
 
-export function useNodes() {
+export function useCronOccurrenceResult(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: qk.cronOccurrenceResult(id ?? ""),
+    queryFn: ({ signal }) => dashboardApi.getCronOccurrenceResult(id!, signal),
+    enabled: !!id && enabled,
+  });
+}
+
+export function useWorkerFunctions(name: string, instanceId: string) {
+  return useQuery({
+    queryKey: ["cluster-worker-functions", name, instanceId],
+    queryFn: ({ signal }) => dashboardApi.getWorkerFunctions(name, signal),
+  });
+}
+
+export function useCluster() {
   return useQuery({
     queryKey: qk.nodes,
-    queryFn: ({ signal }) => dashboardApi.getNodes(signal),
+    queryFn: ({ signal }) => dashboardApi.getCluster(signal),
     refetchInterval: 5_000,
   });
 }
@@ -527,14 +574,18 @@ export function useDeleteTimeTicker() {
 export function useRunTimeTicker() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => dashboardApi.runTimeTicker(id),
+    mutationFn: (target: JobRequestTarget) => typeof target === "string"
+      ? dashboardApi.runTimeTicker(target)
+      : dashboardApi.runTimeTicker(target.id, target.body),
     onSuccess: () => invalidateAll(qc),
   });
 }
 export function useRetryTimeTickerFromHere() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => dashboardApi.retryTimeTickerFromHere(id),
+    mutationFn: (target: JobRequestTarget) => typeof target === "string"
+      ? dashboardApi.retryTimeTickerFromHere(target)
+      : dashboardApi.retryTimeTickerFromHere(target.id, target.body),
     onSuccess: () => invalidateAll(qc),
   });
 }
@@ -604,7 +655,9 @@ export function useRunCronTicker() {
 export function useRerunCronOccurrence() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => dashboardApi.rerunCronOccurrence(id),
+    mutationFn: (target: JobRequestTarget) => typeof target === "string"
+      ? dashboardApi.rerunCronOccurrence(target)
+      : dashboardApi.rerunCronOccurrence(target.id, target.body),
     onSuccess: () => invalidateAll(qc),
   });
 }

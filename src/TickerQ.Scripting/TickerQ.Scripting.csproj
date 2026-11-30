@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PackageId>TickerQ.Scripting</PackageId>
+    <Description>JavaScript functions for TickerQ: write, validate, test and publish scripts from the dashboard and schedule them like any other function.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TickerQ.Utilities/TickerQ.Utilities.csproj" />
+    <PackageReference Include="Jint" Version="4.18.0" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="$(DotNetVersion)" />
+    <None Include="README.md" Pack="true" PackagePath="" />
+    <InternalsVisibleTo Include="TickerQ.Scripting.Tests" />
+    <InternalsVisibleTo Include="TickerQ.Tests" />
+  </ItemGroup>
+</Project>

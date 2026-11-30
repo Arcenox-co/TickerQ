@@ -87,8 +87,10 @@ public static class DashboardEndpoints
         d.MapGetAot("/time-tickers/{id:guid}", c => GetTimeTickerById<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         d.MapGetAot("/time-tickers/{id:guid}/chain", c => GetTimeTickerChain<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         d.MapGetAot("/time-tickers/{id:guid}/children", c => GetTimeTickerChildren<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
+        d.MapGetAot("/time-tickers/{id:guid}/runs", c => GetWorkerRuns(c, TickerType.TimeTicker));
         d.MapGetAot("/time-tickers/{id:guid}/request", c => GetTimeTickerRequest<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         d.MapGetAot("/time-tickers/{id:guid}/result", c => GetTimeTickerResult<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
+        d.MapGetAot("/cron-occurrences/{id:guid}/result", c => GetCronOccurrenceResult<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
 
         d.MapPostAot("/cron-tickers/query", QueryCronTickers<TTimeTicker, TCronTicker>);
         d.MapGetAot("/cron-tickers/{id:guid}", c => GetCronTickerById<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
@@ -96,6 +98,7 @@ public static class DashboardEndpoints
         d.MapPostAot("/cron-occurrences/{cronTickerId:guid}/query", c => QueryCronOccurrences<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("cronTickerId")));
         d.MapGetAot("/cron-occurrences/{id:guid}", c => GetCronOccurrenceById<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         d.MapGetAot("/cron-tickers/{id:guid}/request", c => GetCronTickerRequest<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
+        d.MapGetAot("/cron-occurrences/{id:guid}/runs", c => GetWorkerRuns(c, TickerType.CronTickerOccurrence));
         d.MapGetAot("/cron-occurrences/{id:guid}/request", c => GetCronOccurrenceRequest<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
 
         d.MapPostAot("/executions/query", QueryExecutions<TTimeTicker, TCronTicker>);
@@ -106,6 +109,9 @@ public static class DashboardEndpoints
         d.MapGetAot("/overview/upcoming", GetUpcomingTickers<TTimeTicker, TCronTicker>);
         d.MapGetAot("/overview/recent-activity", GetRecentActivity<TTimeTicker, TCronTicker>);
 
+        d.MapGetAot("/cluster", GetCluster<TTimeTicker, TCronTicker>);
+        d.MapGetAot("/cluster/worker-functions", c => WriteJson(c,
+            c.RequestServices.GetService<IWorkerNodeDirectory>()?.GetFunctions(c.Request.Query["name"].ToString()) ?? Array.Empty<string>(), Json(c)));
         d.MapGetAot("/nodes", GetNodes<TTimeTicker, TCronTicker>);
         d.MapGetAot("/nodes/{nodeName}/functions", c => GetNodeFunctions<TTimeTicker, TCronTicker>(c, c.RequiredRouteString("nodeName")));
         d.MapGetAot("/functions", GetAllFunctions<TTimeTicker, TCronTicker>);
@@ -164,6 +170,7 @@ public static class DashboardEndpoints
 
         d.MapIntegrations(w, config);
         d.MapPromises(w, config);
+        d.MapScripts(w, config);
 
         w.MapPostAot("/host/start", StartHost<TTimeTicker, TCronTicker>);
         w.MapPostAot("/host/stop", StopHost<TTimeTicker, TCronTicker>);
@@ -191,6 +198,7 @@ public static class DashboardEndpoints
 
         w.MapPostAot("/time-tickers", AddTimeTicker<TTimeTicker, TCronTicker>);
         w.MapDeleteAot("/time-tickers/{id:guid}", c => DeleteTimeTicker<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
+        w.MapPostAot("/time-tickers/{id:guid}/runs/{runId:guid}/resolve", c => ResolveWorkerRun(c, TickerType.TimeTicker));
         w.MapPostAot("/time-tickers/{id:guid}/run", c => RunTimeTickerOnDemand<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         w.MapPostAot("/time-tickers/{id:guid}/retry-from-here", c => RetryTimeTickerFromHere<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         w.MapPostAot("/time-tickers/{id:guid}/duplicate", c => DuplicateTimeTicker<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
@@ -203,6 +211,7 @@ public static class DashboardEndpoints
         w.MapPatchAot("/cron-tickers/{id:guid}", c => UpdateCronTicker<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         w.MapPostAot("/cron-tickers/{id:guid}/toggle", c => ToggleCronTicker<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         w.MapPostAot("/cron-tickers/{id:guid}/run", c => RunCronTickerOnDemand<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
+        w.MapPostAot("/cron-occurrences/{id:guid}/runs/{runId:guid}/resolve", c => ResolveWorkerRun(c, TickerType.CronTickerOccurrence));
         w.MapPostAot("/cron-occurrences/{id:guid}/run", c => RerunCronOccurrence<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
         w.MapDeleteAot("/cron-tickers/{id:guid}", c => DeleteCronTicker<TTimeTicker, TCronTicker>(c, c.RequiredRouteGuid("id")));
 
@@ -689,6 +698,24 @@ public static class DashboardEndpoints
         }, Json(c));
     }
 
+    /// <summary>A cron occurrence's published result, in the same shape as a time ticker's, so the job views can show both.</summary>
+    private static async Task GetCronOccurrenceResult<TTimeTicker, TCronTicker>(HttpContext c, Guid id)
+        where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
+        where TCronTicker : CronTickerEntity, new()
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        var persistence = c.RequestServices.GetRequiredService<ITickerPersistenceProvider<TTimeTicker, TCronTicker>>();
+        var result = await persistence.GetCronTickerOccurrenceResultAsync(id, c.RequestAborted);
+        await WriteJson(c, new TickerResultPayloadResponse
+        {
+            Payload = result?.ToPayloadArray(),
+            Version = result?.Version,
+            MediaType = result?.MediaType,
+            ContractId = result?.ContractId,
+            ContractType = result?.ContractType,
+        }, Json(c));
+    }
+
     private static async Task QueryCronTickers<TTimeTicker, TCronTicker>(HttpContext c)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
@@ -780,6 +807,15 @@ public static class DashboardEndpoints
         var count = int.TryParse(c.Request.Query["count"], out var n) ? n : 10;
         var data = await DataService<TTimeTicker, TCronTicker>(c).GetRecentActivityAsync(count, c.RequestAborted);
         await WriteJson(c, data, Json(c));
+    }
+
+    private static async Task GetCluster<TTimeTicker, TCronTicker>(HttpContext c)
+        where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
+        where TCronTicker : CronTickerEntity, new()
+    {
+        var schedulers = await DataService<TTimeTicker, TCronTicker>(c).GetNodesAsync(c.RequestAborted);
+        var workers = c.RequestServices.GetService<IWorkerNodeDirectory>()?.GetWorkers() ?? Array.Empty<WorkerNodeDto>();
+        await WriteJson(c, new DashboardClusterResponse(schedulers, workers), Json(c));
     }
 
     private static async Task GetNodes<TTimeTicker, TCronTicker>(HttpContext c)
@@ -1197,6 +1233,40 @@ public static class DashboardEndpoints
         await WriteJson(c, new BulkActionResponseBody { Affected = affected }, Json(c));
     }
 
+    private static async Task<bool> BlockUnreconciledRun(HttpContext c, TickerType type, Guid job)
+    {
+        var journal = c.RequestServices.GetService<WorkerRunJournal>();
+        if (journal == null || !await journal.RequiresReconciliationAsync(type, job, c.RequestAborted)) return false;
+        c.Response.StatusCode = 409;
+        await WriteJson(c, new ErrorResponseBody { Error = "Check the external outcome and reconcile the previous worker run before rerunning." }, Json(c));
+        return true;
+    }
+
+    private static async Task GetWorkerRuns(HttpContext c, TickerType type)
+    {
+        var journal = c.RequestServices.GetService<WorkerRunJournal>();
+        Guid? cursor = null;
+        if (c.Request.Query.TryGetValue("before", out var value))
+        {
+            if (!Guid.TryParse(value, out var id)) { c.Response.StatusCode = 400; return; }
+            cursor = id;
+        }
+        var runs = journal == null ? Array.Empty<WorkerRun>() :
+            await journal.ListAsync(type, c.RequiredRouteGuid("id"), cursor, c.RequestAborted);
+        await WriteJson(c, runs, Json(c));
+    }
+
+    private static async Task ResolveWorkerRun(HttpContext c, TickerType type)
+    {
+        var journal = c.RequestServices.GetService<WorkerRunJournal>();
+        if (journal == null) { c.Response.StatusCode = 404; return; }
+        var body = await ReadJsonAsync<ResolveWorkerRunRequest>(c, Json(c));
+        if (string.IsNullOrWhiteSpace(body?.Note) || body.Note.Length > 2048) { c.Response.StatusCode = 400; return; }
+        var resolved = await journal.ResolveAsync(type, c.RequiredRouteGuid("id"), c.RequiredRouteGuid("runId"),
+            body.Note.Trim(), c.User.Identity?.Name ?? "Dashboard operator", c.RequestAborted);
+        c.Response.StatusCode = resolved ? 204 : 409;
+    }
+
     private static async Task TestRunFunction(HttpContext c)
     {
         var body = await ReadJsonAsync<TestRunRequest>(c, Json(c));
@@ -1442,7 +1512,7 @@ public static class DashboardEndpoints
             if (!TickerChainInfrastructure.IsParallelGroup(node.Function))
             {
                 if (TickerFunctionProvider.ResolveNodeName(node.Function) != null)
-                    return $"Test chain is available only for functions registered on this dashboard host. '{node.Function}' is remote.";
+                    return $"'{node.Function}' runs on an SDK worker and requires a saved execution. Use Run chain once in the chain builder, or submit the chain to /time-tickers/chain.";
                 if (!TickerFunctionProvider.TickerFunctions.ContainsKey(node.Function) ||
                     !TickerFunctionProvider.TickerFunctionDescriptors.ContainsKey(node.Function))
                     return $"TickerFunction '{node.Function}' is not registered on this node.";
@@ -1501,15 +1571,45 @@ public static class DashboardEndpoints
         return context;
     }
 
+    private static bool CanHaveRequestBody(HttpContext c)
+        => c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody
+           ?? (c.Request.ContentLength > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding"));
+
+    private static async Task<(bool Valid, TickerRerunRequest? Request)> ReadRerunRequest(HttpContext c)
+    {
+        if (!CanHaveRequestBody(c)) return (true, null);
+        var body = c.Request.HasJsonContentType() ? await ReadJsonAsync<JobRequestOverrideBody>(c, Json(c)) : null;
+        if (body == null)
+        {
+            await WriteTickerError(c, new TickerValidatorException("Supply a function and its replacement request."));
+            return (false, null);
+        }
+        try { return (true, new TickerRerunRequest(body.Function, body.Request)); }
+        catch (TickerValidatorException ex)
+        {
+            await WriteTickerError(c, ex);
+            return (false, null);
+        }
+    }
+
     private static async Task RunTimeTickerOnDemand<TTimeTicker, TCronTicker>(HttpContext c, Guid id)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
+        if (await BlockUnreconciledRun(c, TickerType.TimeTicker, id)) return;
         var persistence = c.RequestServices.GetRequiredService<ITickerPersistenceProvider<TTimeTicker, TCronTicker>>();
         var entity = await persistence.GetTimeTickerById(id, c.RequestAborted);
         if (entity == null) { c.Response.StatusCode = 404; return; }
         if (entity.Status == TickerStatus.InProgress) { c.Response.StatusCode = 409; return; }
-        if (!await Repository<TTimeTicker, TCronTicker>(c)
+        var (valid, request) = await ReadRerunRequest(c);
+        if (!valid) return;
+        if (request != null)
+        {
+            var manager = c.RequestServices.GetRequiredService<ITimeTickerManager<TTimeTicker>>();
+            var result = await manager.RunNowWithRequestAsync(id, request, c.RequestAborted);
+            if (!result.IsSucceeded) { await WriteTickerError(c, result.Exception); return; }
+        }
+        else if (!await Repository<TTimeTicker, TCronTicker>(c)
                 .RunTimeTickerOnDemandAsync(id, c.RequestAborted))
         {
             c.Response.StatusCode = 409;
@@ -1522,8 +1622,13 @@ public static class DashboardEndpoints
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
+        if (await BlockUnreconciledRun(c, TickerType.TimeTicker, id)) return;
         var manager = c.RequestServices.GetRequiredService<ITimeTickerManager<TTimeTicker>>();
-        var result = await manager.RetryFromAsync(id, c.RequestAborted);
+        var (valid, request) = await ReadRerunRequest(c);
+        if (!valid) return;
+        var result = request == null
+            ? await manager.RetryFromAsync(id, c.RequestAborted)
+            : await manager.RetryFromWithRequestAsync(id, request, c.RequestAborted);
         if (!result.IsSucceeded || result.Result == null)
         {
             await WriteTickerError(c, result.Exception);
@@ -1669,10 +1774,16 @@ public static class DashboardEndpoints
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
-        // The body is optional. A streamed request carries no Content-Length, so read any JSON body.
-        var body = c.Request.HasJsonContentType()
-            ? await ReadJsonAsync<DuplicateTimeTickerRequest>(c, Json(c))
-            : null;
+        DuplicateTimeTickerRequest? body = null;
+        if (CanHaveRequestBody(c))
+        {
+            body = c.Request.HasJsonContentType() ? await ReadJsonAsync<DuplicateTimeTickerRequest>(c, Json(c)) : null;
+            if (body == null)
+            {
+                await WriteTickerError(c, new TickerValidatorException("Invalid duplicate request. Check the execution time and request payload."));
+                return;
+            }
+        }
 
         var persistence = c.RequestServices.GetRequiredService<ITickerPersistenceProvider<TTimeTicker, TCronTicker>>();
         var manager = c.RequestServices.GetRequiredService<ITimeTickerManager<TTimeTicker>>();
@@ -1680,6 +1791,15 @@ public static class DashboardEndpoints
         var copy = await CloneSubtreeAsync(persistence, id, c.RequestAborted);
         if (copy == null) { c.Response.StatusCode = 404; return; }
 
+        if (body?.RequestOverride is { } replacement)
+        {
+            if (!string.Equals(copy.Function, replacement.Function, StringComparison.Ordinal))
+            {
+                await WriteTickerError(c, new TickerValidatorException("The source function has changed. Refresh the job before duplicating it."));
+                return;
+            }
+            copy.Request = replacement.Request;
+        }
         copy.ExecutionTime = body?.ExecutionTime ?? DateTime.UtcNow;
 
         var added = await manager.AddAsync(copy, c.RequestAborted);
@@ -1807,8 +1927,13 @@ public static class DashboardEndpoints
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
+        if (await BlockUnreconciledRun(c, TickerType.CronTickerOccurrence, id)) return;
         var manager = c.RequestServices.GetRequiredService<ICronTickerManager<TCronTicker>>();
-        var result = await manager.RerunOccurrenceAsync(id, c.RequestAborted);
+        var (valid, request) = await ReadRerunRequest(c);
+        if (!valid) return;
+        var result = request == null
+            ? await manager.RerunOccurrenceAsync(id, c.RequestAborted)
+            : await manager.RerunOccurrenceWithRequestAsync(id, request, c.RequestAborted);
         if (!result.IsSucceeded)
         {
             await WriteTickerError(c, result.Exception);

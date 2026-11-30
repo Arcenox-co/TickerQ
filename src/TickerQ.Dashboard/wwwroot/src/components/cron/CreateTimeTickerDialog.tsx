@@ -1,3 +1,4 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,10 +21,8 @@ import { COMPACT_FIELD_LABEL_CLASS } from "@/components/form-fields/field-label"
 
 import { NumberField } from "@/components/form-fields/number-field";
 import { DurationField } from "@/components/form-fields/duration-field";
-import {
-  SelectField,
-  type SelectOption,
-} from "@/components/form-fields/select-field";
+import { SelectField } from "@/components/form-fields/select-field";
+import { FunctionField } from "@/components/form-fields/function-field";
 import {
   describeRetryPolicy,
   parseIntervalsList,
@@ -85,20 +84,18 @@ type FormValues = z.infer<typeof schema>;
 export function CreateTimeTickerDialog({
   open,
   onOpenChange,
-  functionOptions = [],
   functions = [],
   onSubmit,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  functionOptions?: SelectOption[];
   functions?: FunctionInfoDto[];
   onSubmit?: (values: FormValues) => Promise<void> | void;
 }) {
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      function: functionOptions[0]?.value ?? "",
+      function: functions[0]?.functionName ?? "",
       executionTime: "",
       description: "",
       retries: 0,
@@ -334,28 +331,12 @@ export function CreateTimeTickerDialog({
             >
               <div className="flex-1 space-y-5 p-4 sm:p-6">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {functionOptions.length > 0 ? (
-                    <SelectField
-                      control={form.control}
-                      name="function"
-                      label="Function"
-                      labelClassName={COMPACT_FIELD_LABEL_CLASS}
-                      info="The registered TickerFunction invoked when this job runs."
-                      required
-                      options={functionOptions}
-                      placeholder="Select a function"
-                    />
-                  ) : (
-                    <TextField
-                      control={form.control}
-                      name="function"
-                      label="Function"
-                      labelClassName={COMPACT_FIELD_LABEL_CLASS}
-                      info="The registered TickerFunction invoked when this job runs."
-                      required
-                      placeholder="MyFunctionName"
-                    />
-                  )}
+                  <FunctionField
+                    control={form.control}
+                    name="function"
+                    functions={functions}
+                    info="The registered TickerFunction invoked when this job runs."
+                  />
 
                   <DateTimeField
                     control={form.control}
@@ -558,7 +539,7 @@ export function CreateTimeTickerDialog({
         <>
           This immediately invokes the real function{" "}
           <span className="font-mono font-semibold text-foreground">
-            {pendingTestValues?.function}
+            <FunctionLabel name={pendingTestValues?.function ?? ""} />
           </span>
           . It may change application data or call external services. No time ticker is saved.
         </>

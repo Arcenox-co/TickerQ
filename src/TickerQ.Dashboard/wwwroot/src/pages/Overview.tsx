@@ -1,3 +1,5 @@
+import { useFunctionText } from "@/lib/function-presentation";
+import { JobRowLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "@/components/cron/ExecutionStatus";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -51,23 +53,26 @@ import type { ExecutionType, TickerStatus } from "@/services/api-types";
 
 const ACTIVE_STATUSES: TickerStatus[] = ["Idle", "Queued", "InProgress"];
 
-function TickerDetailsLink({ id, type, cronTickerId, functionName }: {
+function TickerDetailsLink({ id, type, cronTickerId, functionName, chainWorkerFunctions }: {
   id: string;
   type: ExecutionType;
   cronTickerId?: string | null;
   functionName: string;
+  chainWorkerFunctions?: string[] | null;
 }) {
+  const display = useFunctionText();
   const isCron = type === "CronOccurrence";
-  if (isCron && !cronTickerId) return <span>{functionName}</span>;
-  const label = `View ${isCron ? "cron" : "time ticker"} details for ${functionName || id}`;
+  const job = <JobRowLabel name={functionName || "Unnamed function"} id={id} chainWorkerFunctions={chainWorkerFunctions} />;
+  if (isCron && !cronTickerId) return job;
+  const label = `View ${isCron ? "cron" : "time ticker"} details for ${display(functionName) || id}`;
   return (
     <Link
       to={isCron ? `/cron-tickers/${cronTickerId}?occurrence=${id}` : `/time-tickers?ticker=${id}`}
       title={label}
       aria-label={label}
-      className="group inline-flex max-w-[200px] items-center gap-1.5 rounded-sm text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      className="group inline-flex max-w-full items-start gap-1.5 rounded-sm text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
-      <span className="truncate">{functionName || "Unnamed function"}</span>
+      {job}
       <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary group-focus-visible:text-primary" aria-hidden="true" />
     </Link>
   );
@@ -265,7 +270,7 @@ export default function OverviewPage() {
                   (upcoming ?? []).map((t) => (
                     <TableRow key={`${t.type ?? "TimeTicker"}:${t.id}`} className="border-b border-border/30 last:border-0 hover:bg-surface-2/15">
                       <TableCell className="px-4 py-2 font-mono text-[11px]">
-                        <TickerDetailsLink id={t.id} type={t.type ?? "TimeTicker"} cronTickerId={t.cronTickerId} functionName={t.functionName} />
+                        <TickerDetailsLink id={t.id} type={t.type ?? "TimeTicker"} cronTickerId={t.cronTickerId} functionName={t.functionName} chainWorkerFunctions={t.chainWorkerFunctions} />
                       </TableCell>
                       <TableCell className="px-4 py-2">
                         <TypeBadge
@@ -316,7 +321,7 @@ export default function OverviewPage() {
                   (recent ?? []).map((r) => (
                     <TableRow key={`${r.type}:${r.id}`} className="border-b border-border/30 last:border-0 hover:bg-surface-2/15">
                       <TableCell className="px-4 py-2 font-mono text-[11px]">
-                        <TickerDetailsLink id={r.id} type={r.type} cronTickerId={r.cronTickerId} functionName={r.functionName} />
+                        <TickerDetailsLink id={r.id} type={r.type} cronTickerId={r.cronTickerId} functionName={r.functionName} chainWorkerFunctions={r.chainWorkerFunctions} />
                       </TableCell>
                       <TableCell className="px-4 py-2">
                         <TypeBadge

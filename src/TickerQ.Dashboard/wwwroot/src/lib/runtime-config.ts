@@ -36,6 +36,8 @@ export interface TickerQAuthConfig {
 
 export interface TickerQRuntimeConfig {
   integrationsEnabled: boolean;
+  /** True when the host registered TickerQ.Scripting (AddScripting). The page explains the setup otherwise. */
+  scriptsEnabled: boolean;
   basePath: string;
   backendDomain: string;
   /** Application namespace that isolates jobs and cluster state. Null is legacy queue-only mode. */
@@ -65,6 +67,7 @@ declare global {
 
 const DEFAULTS: TickerQRuntimeConfig = {
   integrationsEnabled: false,
+  scriptsEnabled: false,
   basePath: "/",
   backendDomain: "",
   applicationNamespace: null,

@@ -9,6 +9,8 @@ namespace TickerQ.Utilities.DashboardDtos
         public Guid CronTickerId { get; set; }
         public Guid? ChainRootId { get; set; }
         public ChainExecutionSummaryDto ChainSummary { get; set; }
+        /// <summary>Distinct worker-qualified functions from the chain, including nested steps.</summary>
+        public string[] ChainWorkerFunctions { get; set; }
         public string FunctionName { get; set; }
         public TickerStatus Status { get; set; }
         public DateTime ScheduledFor { get; set; }

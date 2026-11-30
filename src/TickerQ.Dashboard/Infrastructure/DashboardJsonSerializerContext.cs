@@ -17,6 +17,8 @@ namespace TickerQ.Dashboard.Infrastructure;
 // Dashboard response DTOs
 [JsonSerializable(typeof(AuthInfoResponse))]
 [JsonSerializable(typeof(AuthValidateResponse))]
+[JsonSerializable(typeof(WorkerRun[]))]
+[JsonSerializable(typeof(ResolveWorkerRunRequest))]
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(LoginResponse))]
 [JsonSerializable(typeof(DashboardOptionsResponse))]
@@ -95,6 +97,8 @@ namespace TickerQ.Dashboard.Infrastructure;
 [JsonSerializable(typeof(IList<FunctionInfoDto>))]
 [JsonSerializable(typeof(FunctionRequestContractDto))]
 [JsonSerializable(typeof(FunctionRequestExampleDto))]
+[JsonSerializable(typeof(DashboardClusterResponse))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(NodeDto))]
 [JsonSerializable(typeof(IList<NodeDto>))]
 [JsonSerializable(typeof(HostStatusDto))]
@@ -113,6 +117,7 @@ namespace TickerQ.Dashboard.Infrastructure;
 [JsonSerializable(typeof(CronOccurrenceQueryFilter))]
 [JsonSerializable(typeof(ExecutionQueryFilter))]
 // Dashboard write contracts
+[JsonSerializable(typeof(JobRequestOverrideBody))]
 [JsonSerializable(typeof(AddTimeTickerRequest))]
 [JsonSerializable(typeof(UpdateTimeTickerRequest))]
 [JsonSerializable(typeof(DuplicateTimeTickerRequest))]
@@ -174,3 +179,5 @@ namespace TickerQ.Dashboard.Infrastructure;
 internal partial class DashboardJsonSerializerContext : JsonSerializerContext
 {
 }
+
+internal sealed record DashboardClusterResponse(IList<NodeDto> Schedulers, WorkerNodeDto[] Workers);

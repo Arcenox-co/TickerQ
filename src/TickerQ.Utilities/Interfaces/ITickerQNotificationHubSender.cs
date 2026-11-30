@@ -34,5 +34,8 @@ namespace TickerQ.Utilities.Interfaces
         Task UpdateNodeHeartBeatAsync(JsonElement nodeHeartBeat);
         /// <summary>A promise's result changed; clients refetch the promises list.</summary>
         Task PromisesChangedAsync();
+        /// <summary>A script or library changed; clients refetch the scripts and the function list.</summary>
+        Task ScriptsChangedAsync();
+        Task FunctionsChangedAsync() => Task.CompletedTask;
     }
 }

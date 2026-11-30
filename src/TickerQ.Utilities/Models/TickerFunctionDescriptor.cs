@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json.Serialization;
 using TickerQ.Utilities.Enums;
+using TickerQ.Utilities.DashboardDtos;
 
 namespace TickerQ.Utilities.Models
 {
@@ -44,6 +45,9 @@ namespace TickerQ.Utilities.Models
             Result = result?.WithContractVersion(contractVersion);
         }
 
+        // Registration provenance used for presentation. It does not participate in wire contract identity.
+        internal RemoteFunctionOrigin RemoteOrigin { get; init; }
+
         public string FunctionName { get; }
 
         public TickerTaskPriority Priority { get; }
@@ -69,7 +73,7 @@ namespace TickerQ.Utilities.Models
         {
             if (Priority == priority && string.Equals(CronExpression, cronExpression, StringComparison.Ordinal))
                 return this;
-            return new TickerFunctionDescriptor(FunctionName, priority, cronExpression, ContractVersion, Request, Result);
+            return new TickerFunctionDescriptor(FunctionName, priority, cronExpression, ContractVersion, Request, Result) { RemoteOrigin = RemoteOrigin };
         }
 
         /// <summary>

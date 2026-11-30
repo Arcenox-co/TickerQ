@@ -48,6 +48,9 @@ namespace TickerQ.Utilities.Interfaces.Managers
         Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> RerunOccurrenceAsync(
             Guid occurrenceId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("This manager does not support re-running cron occurrences.");
+        /// <summary>Persists the selected job's replacement input atomically with acquisition.</summary>
+        Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> RerunOccurrenceWithRequestAsync(Guid occurrenceId, TickerRerunRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("This manager does not support editing a request during a rerun.");
 
         /// <summary>
         /// Requests cooperative cancellation of one running occurrence in this runtime partition. Pass an

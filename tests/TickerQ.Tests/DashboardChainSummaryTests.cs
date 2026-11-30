@@ -57,6 +57,40 @@ public sealed class DashboardChainSummaryTests
     }
 
     [Fact]
+    public async Task Chain_rows_include_distinct_qualified_functions_from_the_entire_chain()
+    {
+        var root = new Job { Id = Guid.NewGuid(), ExecutedAt = DateTime.UtcNow };
+        var dotnet = new Job { Id = Guid.NewGuid(), ParentId = root.Id, Function = "Billing.Report@billing" };
+        var node = new Job { Id = Guid.NewGuid(), ParentId = dotnet.Id, Function = "Report@node" };
+        var repeat = new Job { Id = Guid.NewGuid(), ParentId = node.Id, Function = dotnet.Function };
+        var standalone = new Job { Id = Guid.NewGuid(), Function = "Other@other" };
+        var service = new TickerDashboardDataService<Job, Cron>(Provider([root, dotnet, node, repeat, standalone]));
+        var rows = (await service.GetTimeTickersFlatAsync(new TimeTickerQueryFilter())).Items;
+        var expected = new[] { dotnet.Function, node.Function };
+        Assert.Equal(expected, rows.Single(x => x.Id == root.Id).ChainWorkerFunctions);
+        Assert.Null(rows.Single(x => x.Id == standalone.Id).ChainWorkerFunctions);
+        Assert.Equal(expected, (await service.GetTimeTickerChainAsync(root.Id))[0].ChainWorkerFunctions);
+        Assert.Equal(expected, Assert.Single((await service.GetExecutionsFlatAsync(new ExecutionQueryFilter())).Items).ChainWorkerFunctions);
+    }
+
+    [Fact]
+    public async Task Recurring_chain_lists_its_workers_before_the_first_occurrence()
+    {
+        var cron = new Cron
+        {
+            Id = Guid.NewGuid(), Function = "Root@billing",
+            Chain = new() { Children = [new() { Function = "Local", Children = [new() { Function = "Notify@node" }] }] }
+        };
+        var provider = Provider([]);
+        provider.CronTickersQuery().Returns(new InMemoryTickerQueryable<Cron>(_ => Task.FromResult(new List<Cron> { cron })));
+        var service = new TickerDashboardDataService<Job, Cron>(provider);
+        var row = Assert.Single((await service.GetCronTickersFlatAsync(new CronTickerQueryFilter())).Items);
+
+        Assert.Null(row.LastRunChainRootId);
+        Assert.Equal(new[] { "Notify@node", "Root@billing" }, row.ChainWorkerFunctions);
+    }
+
+    [Fact]
     public async Task Embedded_children_and_separate_rows_are_deduplicated_and_batched_per_level()
     {
         var roots = Enumerable.Range(0, 5).Select(_ => new Job { Id = Guid.NewGuid(), Status = TickerStatus.Done }).ToArray();

@@ -1121,6 +1121,14 @@ namespace TickerQ.Sample.Console.Migrations
                 principalTable: "TimeTickers",
                 principalColumns: new[] { "ApplicationNamespaceKey", "Id" });
 
+            // SQLite copies into the new child tables before replacing the original parents.
+            // Make the composite foreign keys valid during the copy. Dropping the old tables
+            // also drops these temporary indexes.
+            migrationBuilder.Sql("""
+                CREATE UNIQUE INDEX IX_Upgrade_CronTickers_Namespace_Id ON CronTickers (ApplicationNamespaceKey, Id);
+                CREATE UNIQUE INDEX IX_Upgrade_TimeTickers_Namespace_Id ON TimeTickers (ApplicationNamespaceKey, Id);
+                """);
+
             // Existing time-ticker chains get their root id, so chain fencing covers rows created by
             // earlier releases.
             migrationBuilder.Sql(@"

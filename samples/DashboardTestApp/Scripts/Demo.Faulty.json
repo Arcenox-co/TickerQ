@@ -1,0 +1,9 @@
+{
+  "name": "Scripts.Demo.Faulty",
+  "description": "Throws on purpose to show how a script error is reported with its line, column and stack.",
+  "requestRequired": false,
+  "libraries": [],
+  "timeoutSeconds": 10,
+  "maxConcurrency": 0,
+  "requestSchemaJson": null
+}

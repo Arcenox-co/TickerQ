@@ -1,0 +1,19 @@
+{
+  "name": "Scripts.Alerts.CheckThreshold",
+  "description": "Warns or fails when a metric crosses its thresholds; useful on a cron.",
+  "requestRequired": true,
+  "libraries": [],
+  "timeoutSeconds": 10,
+  "maxConcurrency": 0,
+  "requestSchemaJson": {
+    "type": "object",
+    "properties": {
+      "metric": { "type": "string", "examples": ["queue-depth"] },
+      "value": { "type": "number", "examples": [120] },
+      "warnAbove": { "type": "number", "examples": [100] },
+      "failAbove": { "type": "number", "examples": [500] }
+    },
+    "required": ["metric", "value", "warnAbove", "failAbove"],
+    "additionalProperties": false
+  }
+}

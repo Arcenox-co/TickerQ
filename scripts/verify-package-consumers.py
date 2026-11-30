@@ -20,7 +20,8 @@ import zipfile
 REQUIRED = {
     "TickerQ", "TickerQ.Utilities", "TickerQ.Dashboard", "TickerQ.EntityFrameworkCore",
     "TickerQ.MongoDB", "TickerQ.Caching.StackExchangeRedis", "TickerQ.Integrations",
-    "TickerQ.Instrumentation.OpenTelemetry",
+    "TickerQ.Instrumentation.OpenTelemetry", "TickerQ.Scripting",
+    "TickerQ.RemoteExecutor", "TickerQ.SDK",
 }
 
 

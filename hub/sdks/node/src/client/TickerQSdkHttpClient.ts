@@ -10,6 +10,8 @@ import { generateSignature } from '../utils/TickerQSignature';
  * - Scheduler requests get X-Timestamp / X-TickerQ-Signature headers.
  */
 export class TickerQSdkHttpClient {
+    private grpcTransport?: { request(method: string, path: string, body: unknown, signal?: AbortSignal): Promise<any> };
+    useGrpcTransport(transport: NonNullable<TickerQSdkHttpClient['grpcTransport']>): void { this.grpcTransport = transport; }
     private readonly options: TickerSdkOptions;
     private readonly logger: TickerQLogger | null;
     private readonly insecureAgent: https.Agent | undefined;
@@ -40,6 +42,7 @@ export class TickerQSdkHttpClient {
      * Used for critical operations like status reporting.
      */
     async putAsyncOrThrow<TRequest>(path: string, request: TRequest, signal?: AbortSignal): Promise<void> {
+        if (this.grpcTransport) { await this.grpcTransport.request('PUT', path, request, signal); return; }
         const url = this.buildUrl(path);
         const body = JSON.stringify(request);
         const headers = this.buildHeaders(url, 'PUT', body);
@@ -53,6 +56,7 @@ export class TickerQSdkHttpClient {
     }
 
     async getBytesAsync(path: string, signal?: AbortSignal): Promise<Buffer | null> {
+        if (this.grpcTransport) return this.grpcTransport.request('GET', path, undefined, signal);
         const url = this.buildUrl(path);
         const headers = this.buildHeaders(url, 'GET', '');
 
@@ -71,6 +75,7 @@ export class TickerQSdkHttpClient {
         request?: TRequest,
         signal?: AbortSignal,
     ): Promise<TResponse | null> {
+        if (this.grpcTransport) return this.grpcTransport.request(method, path, request, signal);
         const url = this.buildUrl(path);
         const body = request !== undefined ? JSON.stringify(request) : '';
         const headers = this.buildHeaders(url, method, body);

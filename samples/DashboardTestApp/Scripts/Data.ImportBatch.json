@@ -1,0 +1,16 @@
+{
+  "name": "Scripts.Data.ImportBatch",
+  "description": "Imports data page by page with progress and cancellation; can fail its first attempt to show retries.",
+  "requestRequired": false,
+  "libraries": [],
+  "timeoutSeconds": 120,
+  "maxConcurrency": 2,
+  "requestSchemaJson": {
+    "type": "object",
+    "properties": {
+      "pages": { "type": "integer", "minimum": 1, "maximum": 200, "default": 10, "examples": [30] },
+      "failOnFirstAttempt": { "type": "boolean", "default": false, "description": "Throw on attempt 1 so a retry can succeed" }
+    },
+    "additionalProperties": false
+  }
+}

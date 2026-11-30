@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TickerQ.Utilities.DashboardDtos;
+using TickerQ.Utilities.Models;
 
 namespace TickerQ.Utilities.Infrastructure;
 
@@ -15,11 +16,36 @@ public sealed partial class TickerDashboardDataService<TTimeTicker, TCronTicker>
         public Dictionary<Guid, TTimeTicker> Jobs { get; } = new();
         public bool Complete { get; set; } = true;
         public int ChildCount => Jobs.Values.Count(x => x.ParentId == Root.Id);
+        public string[] WorkerFunctions => Complete && Jobs.Count > 1
+            ? GetWorkerFunctions(Jobs.Values.Select(job => job.Function))
+            : null;
         public ChainExecutionSummaryDto Summary => Complete
             ? ChainExecutionSummaryDto.FromStatuses(Jobs.Values
                 .Where(x => !TickerChainInfrastructure.IsParallelGroup(x.Function))
                 .Select(x => x.Status))
             : new ChainExecutionSummaryDto { Status = ChainExecutionStatus.Unavailable };
+    }
+
+    // Persisted SDK function keys are qualified with @worker. The UI resolves exact keys
+    // against the function directory, which can change as workers reconnect.
+    private static string[] GetWorkerFunctions(IEnumerable<string> functions) =>
+        functions.Where(name => name != null && name.IndexOf('@') > 0)
+            .Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+
+    private static string[] GetCronWorkerFunctions(TCronTicker cron)
+    {
+        if (cron?.Chain?.Children is not { Count: > 0 } children) return null;
+        return GetWorkerFunctions(Functions(children).Prepend(cron.Function));
+
+        static IEnumerable<string> Functions(IEnumerable<CronChainNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                yield return node.Function;
+                if (node.Children is { Count: > 0 })
+                    foreach (var child in Functions(node.Children)) yield return child;
+            }
+        }
     }
 
     // Load only the roots on the displayed page and their descendants. One batched
@@ -89,6 +115,7 @@ public sealed partial class TickerDashboardDataService<TTimeTicker, TCronTicker>
             if (snapshots.TryGetValue(item.Id, out var chain))
             {
                 item.ChildCount = chain.ChildCount;
+                item.ChainWorkerFunctions = chain.WorkerFunctions;
                 if (chain.Jobs.Count > 1 || !chain.Complete) item.ChainSummary = chain.Summary;
             }
     }
@@ -117,6 +144,7 @@ public sealed partial class TickerDashboardDataService<TTimeTicker, TCronTicker>
                 (item.Type == ExecutionType.TimeTicker || chain.Root.OriginCronTickerId == item.CronTickerId))
             {
                 item.ChildCount = chain.ChildCount;
+                item.ChainWorkerFunctions = chain.WorkerFunctions;
                 if (item.ChainRootId.HasValue || chain.Jobs.Count > 1 || !chain.Complete)
                     item.ChainSummary = chain.Summary;
             }

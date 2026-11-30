@@ -1,3 +1,4 @@
+import { useFunctionText } from "@/lib/function-presentation";
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Loader2, Terminal } from "lucide-react";
@@ -31,6 +32,7 @@ export function ChainLogsPanel({
   className?: string;
   fillHeight?: boolean;
 }) {
+  const display = useFunctionText();
   const [collapsed, setCollapsed] = useState(false);
   const client = useQueryClient();
   const { data: queriedTickers, isLoading: treeLoading } = useChainTickers(
@@ -69,7 +71,7 @@ export function ChainLogsPanel({
     list.forEach(t => {
       const lines = result.data?.entries[t.id]?.tail.lines ?? [];
       for (const ln of lines) {
-        const entry = mapLogLine(ln, t.functionName, timezone);
+        const entry = mapLogLine(ln, display(t.functionName), timezone);
         rows.push({
           unixMs: ln.unixMs,
           entry: { ...entry, color: logColor(entry) },
@@ -78,7 +80,7 @@ export function ChainLogsPanel({
     });
     rows.sort((a, b) => a.unixMs - b.unixMs);
     return rows.map((r) => r.entry);
-  }, [list, result.data, timezone]);
+  }, [list, result.data, timezone, display]);
 
   const loading = (!suppliedTickers && treeLoading) || result.isLoading;
 

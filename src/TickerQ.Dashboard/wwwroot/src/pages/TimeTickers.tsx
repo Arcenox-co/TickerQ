@@ -1,3 +1,5 @@
+import { useFunctionNodeFilter } from "@/lib/function-node-filter";
+import { JobRowLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "@/components/cron/ExecutionStatus";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -54,6 +56,7 @@ export default function TimeTickersPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TickerStatus[]>([]);
   const [functionFilter, setFunctionFilter] = useState("");
+  const [nodeFilter, setNodeFilter] = useFunctionNodeFilter();
   const [createOpen, setCreateOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -67,12 +70,17 @@ export default function TimeTickersPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, functionFilter, viewMode, scheduledFrom, scheduledTo]);
+  }, [search, statusFilter, functionFilter, nodeFilter, viewMode, scheduledFrom, scheduledTo]);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [page, search, statusFilter, functionFilter, nodeFilter, viewMode, scheduledFrom, scheduledTo]);
 
   const filter: TimeTickerQueryFilter = useMemo(
     () => ({
       statuses: statusFilter.length > 0 ? statusFilter : null,
-      functionName: functionFilter || null,
+      functionKey: functionFilter || null,
+      workerName: nodeFilter,
       search: search || null,
       hasChildren:
         viewMode === "chains" ? true : viewMode === "standalone" ? false : null,
@@ -83,7 +91,7 @@ export default function TimeTickersPage() {
       pageSize: PAGE_SIZE,
       sortDescending: true,
     }),
-    [search, statusFilter, functionFilter, viewMode, scheduledFrom, scheduledTo, page]
+    [search, statusFilter, functionFilter, nodeFilter, viewMode, scheduledFrom, scheduledTo, page]
   );
 
   const readOnly = isReadOnly();
@@ -108,10 +116,6 @@ export default function TimeTickersPage() {
   const volumeData = useMemo(
     () => (graph ? bucketsToVolume(graph) : emptyVolumeData()),
     [graph]
-  );
-  const distinctFunctions = useMemo(
-    () => (allFns ?? []).map((f) => f.functionName),
-    [allFns]
   );
 
   // Highlight + scroll the just-created row, then clear after the 5s animation.
@@ -206,14 +210,7 @@ export default function TimeTickersPage() {
                     : "h-3.5 w-3.5 shrink-0 mt-[2px] text-muted-foreground/40"
                 }
               />
-              <div className="flex flex-col">
-                <span className="font-mono text-[11px] font-medium">
-                  {row.original.functionName}
-                </span>
-                <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-                  {row.original.id.slice(0, 12)}
-                </span>
-              </div>
+              <JobRowLabel name={row.original.functionName} id={row.original.id} chainWorkerFunctions={row.original.chainWorkerFunctions} />
             </div>
           );
         },
@@ -315,10 +312,13 @@ export default function TimeTickersPage() {
           onStatusChange={setStatusFilter}
           functionFilter={functionFilter}
           onFunctionChange={setFunctionFilter}
-          functions={distinctFunctions}
+          functions={allFns ?? []}
+          nodeFilter={nodeFilter}
+          onNodeChange={setNodeFilter}
           onClear={() => {
             setStatusFilter([]);
             setFunctionFilter("");
+            setNodeFilter(null);
           }}
         />
         {!readOnly && (
@@ -367,10 +367,13 @@ export default function TimeTickersPage() {
         )}
       </div>
 
-      {(statusFilter.length > 0 || functionFilter) && (
+      {(statusFilter.length > 0 || functionFilter || nodeFilter !== null) && (
         <div className="flex items-center gap-2 flex-wrap">
           {statusFilter.length > 0 && (
             <FilterChip label="Root job status" value={formatStatusLabels(statusFilter, true)} onRemove={() => setStatusFilter([])} />
+          )}
+          {nodeFilter !== null && (
+            <FilterChip label="Function node" value={nodeFilter || "Scheduler"} onRemove={() => setNodeFilter(null)} />
           )}
           {functionFilter && (
             <FilterChip label="Function" value={functionFilter} onRemove={() => setFunctionFilter("")} />
@@ -477,7 +480,6 @@ export default function TimeTickersPage() {
       <CreateTimeTickerDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        functionOptions={distinctFunctions.map((fn) => ({ value: fn, label: fn }))}
         functions={allFns ?? []}
         onSubmit={async (values) => {
           const res = await addMutation.mutateAsync({

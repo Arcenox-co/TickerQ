@@ -12,7 +12,8 @@ import type {
   IntegrationMonitorStatus,
 } from "@/services/integration-types";
 import { EditorShell } from "./EditorShell";
-import { FunctionPicker } from "./FunctionPicker";
+import { FunctionPicker } from "@/components/cron/FunctionPicker";
+import { useAllFunctions } from "@/services/hooks";
 import { Choice, Field, Section, fieldClass } from "./Fields";
 import { errorText, providerName } from "./configuration";
 
@@ -280,6 +281,7 @@ function MonitorEditor({
   onSave: (rule: IntegrationMonitor) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(() => structuredClone(initial));
+  const functions = useAllFunctions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const zones = [
@@ -345,6 +347,10 @@ function MonitorEditor({
         hint="One exact function name. Chain steps are checked individually; a parent's success does not mean the whole chain finished."
       >
         <FunctionPicker
+          functions={functions.data ?? []}
+          loading={functions.isPending}
+          onRetry={functions.isError ? () => void functions.refetch() : undefined}
+          allowCustom
           value={draft.function}
           onChange={(name) => patch({ function: name })}
         />

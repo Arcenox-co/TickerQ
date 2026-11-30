@@ -29,6 +29,7 @@ namespace TickerQ.Utilities.Models
         public TickerStatus Status { get; }
         public string Error { get; }
         public TickerResultEnvelope ResultEnvelope { get; }
+        public int RetryCount { get; init; }
         public bool Success => Status is TickerStatus.Done or TickerStatus.DueDone;
         public bool Cancelled => Status == TickerStatus.Cancelled;
     }

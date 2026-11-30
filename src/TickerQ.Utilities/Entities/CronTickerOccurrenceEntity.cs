@@ -21,6 +21,8 @@ namespace TickerQ.Utilities.Entities
         public virtual long DefinitionRevision { get; set; }
         public virtual DateTime? LockedAt { get; set; }
         public virtual DateTime? ExecutedAt { get; set; }
+        /// <summary>Request saved by an in-place rerun. Null inherits the schedule's request.</summary>
+        public virtual byte[] RequestOverride { get; set; }
         public virtual TCronTicker CronTicker { get; set; }
         public virtual string ExceptionMessage { get; set; }
         public virtual string SkippedReason { get; set; }

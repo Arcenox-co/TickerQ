@@ -8,6 +8,10 @@ namespace TickerQ.Utilities.DashboardDtos
         public ExecutionType[] Types { get; set; }
         public TickerStatus[] Statuses { get; set; }
         public string FunctionName { get; set; }
+        /// <summary>Exact registered function key, including the worker qualifier for remote functions.</summary>
+        public string FunctionKey { get; set; }
+        /// <summary>Root function target. Null includes all nodes, an empty string selects scheduler functions, and a name selects that SDK worker.</summary>
+        public string WorkerName { get; set; }
         public DateTime? ExecutedFrom { get; set; }
         public DateTime? ExecutedTo { get; set; }
         public string Search { get; set; }

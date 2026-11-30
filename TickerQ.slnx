@@ -22,6 +22,7 @@
     <Project Path="samples/TickerQ.Sample.Console/TickerQ.Sample.Console.csproj" />
     <Project Path="samples/TickerQ.Sample.MongoDB/TickerQ.Sample.MongoDB.csproj" />
     <Project Path="samples/TickerQ.Sample.WebApi/TickerQ.Sample.WebApi.csproj" />
+    <Project Path="samples/TickerQ.Sample.DotNetGrpcWorker/TickerQ.Sample.DotNetGrpcWorker.csproj" />
     <Project Path="samples/TickerQ.Sample.WorkerService/TickerQ.Sample.WorkerService.csproj" />
   </Folder>
   <Folder Name="/src/">
@@ -32,6 +33,7 @@
     <Project Path="src/TickerQ.Instrumentation.OpenTelemetry/TickerQ.Instrumentation.OpenTelemetry.csproj" />
     <Project Path="src/TickerQ.MongoDB/TickerQ.MongoDB.csproj" />
     <Project Path="src/TickerQ.Integrations/TickerQ.Integrations.csproj" />
+    <Project Path="src/TickerQ.Scripting/TickerQ.Scripting.csproj" />
     <Project Path="src/TickerQ.SourceGenerator/TickerQ.SourceGenerator.csproj" />
     <Project Path="src/TickerQ.Utilities/TickerQ.Utilities.csproj" />
     <Project Path="src/TickerQ/TickerQ.csproj" />
@@ -46,6 +48,7 @@
     <Project Path="tests/TickerQ.EntityFrameworkCore.Tests/TickerQ.EntityFrameworkCore.Tests.csproj" />
     <Project Path="tests/TickerQ.MongoDB.Tests/TickerQ.MongoDB.Tests.csproj" />
     <Project Path="tests/TickerQ.Integrations.Tests/TickerQ.Integrations.Tests.csproj" />
+    <Project Path="tests/TickerQ.Scripting.Tests/TickerQ.Scripting.Tests.csproj" />
     <Project Path="tests/TickerQ.SourceGenerator.Tests/TickerQ.SourceGenerator.Tests.csproj" />
     <Project Path="tests/TickerQ.Tests/TickerQ.Tests.csproj" />
     <Project Path="tests/TickerQ.Tests.DiscoveryFixture/TickerQ.Tests.DiscoveryFixture.csproj" />

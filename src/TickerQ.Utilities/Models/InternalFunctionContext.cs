@@ -90,6 +90,8 @@ namespace TickerQ.Utilities.Models
         public Guid? ChainGeneration { get; set; }
         public TickerType Type { get; set; }
         public int Retries { get; set; }
+        internal Func<int, int, System.Threading.CancellationToken, System.Threading.Tasks.Task> WorkerRetryScheduled { get; set; }
+        public Guid RunId { get; set; }
         public int RetryCount { get; set; }
         public TickerStatus Status { get; set; }
         public long ElapsedTime { get; set; }

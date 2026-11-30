@@ -2434,8 +2434,12 @@ namespace TickerQ.MongoDB.Infrastructure
             return rows.Select(r => BuildQueuedEntity(r, byParent)).ToArray();
         }
 
-        public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
+        public Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
             Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireTimeTickerOnDemandWithRequestAsync(id, executionTime, null, cancellationToken);
+
+        public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             var now = _clock.UtcNow;
             var token = Guid.NewGuid();
@@ -2475,6 +2479,11 @@ namespace TickerQ.MongoDB.Infrastructure
                 .Unset(x => x.ProgressUpdatedAt)
                 .Set(x => x.UpdatedAt, now)
                 .Unset("LastNodeFinalizationIntent");
+            if (request != null)
+            {
+                filter &= fb.Eq(x => x.Function, request.Function);
+                update = update.Set(x => x.Request, request.Payload.ToArray());
+            }
             if (TransactionsKnownUnavailable)
                 throw new NotSupportedException(
                     "Atomic Mongo ticker restart requires a replica set transaction.");
@@ -2513,8 +2522,12 @@ namespace TickerQ.MongoDB.Infrastructure
             return BuildQueuedEntity(row, byParent);
         }
 
-        public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
+        public Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
             Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireTimeTickerChainRetryWithRequestAsync(id, executionTime, null, cancellationToken);
+
+        public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             if (TransactionsKnownUnavailable)
                 throw new NotSupportedException(
@@ -2549,7 +2562,7 @@ namespace TickerQ.MongoDB.Infrastructure
 
                     var now = _clock.UtcNow;
                     var plan = TimeTickerChainRetryPlanner.Prepare(
-                        root, id, _lockHolder, executionTime, now, NextLeaseUntil(now));
+                        root, id, _lockHolder, executionTime, now, NextLeaseUntil(now), request);
                     foreach (var item in rows)
                     {
                         var replaced = await _context.TimeTickers.ReplaceOneAsync(session,
@@ -3367,7 +3380,7 @@ namespace TickerQ.MongoDB.Infrastructure
                 .Find(InPartition(Builders<CronTickerOccurrenceEntity<TCronTicker>>.Filter.Eq(x => x.Id, tickerId)))
                 .FirstOrDefaultAsync(cancellationToken)
                 .ConfigureAwait(false);
-            if (occ == null) return null;
+            if (occ == null || occ.RequestOverride != null) return occ?.RequestOverride;
 
             var cron = await _context.CronTickers
                 .Find(InPartition(Builders<TCronTicker>.Filter.Eq(x => x.Id, occ.CronTickerId)))
@@ -4485,7 +4498,7 @@ namespace TickerQ.MongoDB.Infrastructure
                     .ToListAsync(ct).ConfigureAwait(false);
                 // Update never upserts: a missing snapshot may have been removed by retention.
                 if (current.Count != ids.Length || current.Any(row =>
-                        !TimeTickerConfigurationSnapshot.Matches(row, incoming[row.Id], compareParent: false))) return 0;
+                        !TimeTickerConfigurationSnapshot.TryBindForUpdate(row, incoming[row.Id], compareParent: false))) return 0;
                 var currentById = current.ToDictionary(row => row.Id);
                 var persistedOnly = new Dictionary<Guid, TTimeTicker>();
                 foreach (var moved in incoming.Values.Where(row => currentById[row.Id].ParentId != row.ParentId))
@@ -5119,8 +5132,12 @@ namespace TickerQ.MongoDB.Infrastructure
             return rows.ToArray();
         }
 
-        public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
+        public Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
             Guid occurrenceId, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireCronOccurrenceOnDemandWithRequestAsync(occurrenceId, executionTime, null, cancellationToken);
+
+        public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandWithRequestAsync(
+            Guid occurrenceId, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             if (TransactionsKnownUnavailable)
                 throw new NotSupportedException(
@@ -5182,6 +5199,16 @@ namespace TickerQ.MongoDB.Infrastructure
                         .Unset(x => x.ProgressUpdatedAt)
                         .Set(x => x.UpdatedAt, now)
                         .Unset("LastNodeFinalizationIntent");
+
+                    if (request != null)
+                    {
+                        var matches = await _context.CronTickers.Find(s,
+                            InPartition(Builders<TCronTicker>.Filter.Where(x =>
+                                x.Id == candidate.CronTickerId && x.Function == request.Function)))
+                            .AnyAsync(ct).ConfigureAwait(false);
+                        if (!matches) return null;
+                        update = update.Set(x => x.RequestOverride, request.Payload.ToArray());
+                    }
 
                     var row = await _context.CronTickerOccurrences.FindOneAndUpdateAsync(
                         s, filter, update,

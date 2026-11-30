@@ -2281,18 +2281,25 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
                 return acquired;
             }, cancellationToken).ConfigureAwait(false);
     }
-    public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
+    public Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
         Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+        => AcquireTimeTickerOnDemandWithRequestAsync(id, executionTime, null, cancellationToken);
+
+    public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandWithRequestAsync(
+        Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         return await ExecuteTimeTickerGraphMutationAsync(true, (TimeTickerEntity)null,
             AcquireOnceAsync, cancellationToken).ConfigureAwait(false);
 
         async Task<TimeTickerEntity> AcquireOnceAsync(TDbContext dbContext, CancellationToken ct)
         {
+                    var replacement = request?.Payload.ToArray();
+                    var expectedFunction = request?.Function;
                     var now = _clock.UtcNow;
                     var acquisitionToken = Guid.NewGuid();
                     var affected = await dbContext.Set<TTimeTicker>()
                         .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.Id == id)
+                        .Where(x => expectedFunction == null || x.Function == expectedFunction)
                         .Where(x => x.Status == TickerStatus.Idle ||
                                     (x.Status == TickerStatus.Queued &&
                                      (x.LockHolder == null || x.LockHolder == _lockHolder)) ||
@@ -2302,6 +2309,7 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
                                     x.Status == TickerStatus.Cancelled ||
                                     x.Status == TickerStatus.Skipped)
                         .ExecuteUpdateAsync(setter => setter
+                            .SetProperty(x => x.Request, x => replacement ?? x.Request)
                             .SetProperty(x => x.ExecutionTime, executionTime)
                             .SetProperty(x => x.Status, TickerStatus.InProgress)
                             .SetProperty(x => x.LockHolder, _lockHolder)
@@ -2348,8 +2356,12 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
         }
     }
 
-    public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
+    public Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
         Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+        => AcquireTimeTickerChainRetryWithRequestAsync(id, executionTime, null, cancellationToken);
+
+    public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryWithRequestAsync(
+        Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         return await ExecuteTimeTickerGraphMutationAsync(true,
             (TimeTickerChainRetryAcquisition<TTimeTicker>)null,
@@ -2382,7 +2394,7 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
 
                 var now = _clock.UtcNow;
                 var plan = TimeTickerChainRetryPlanner.Prepare(
-                    root, id, _lockHolder, executionTime, now, NextLeaseUntil(now));
+                    root, id, _lockHolder, executionTime, now, NextLeaseUntil(now), request);
                 var resetIds = plan.ResetIds.ToArray();
                 if (resetIds.Length > 0)
                     await dbContext.Set<TimeTickerResultEntity<TTimeTicker>>()
@@ -3114,11 +3126,16 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
 
     protected IQueryable<CronTickerOccurrenceEntity<TCronTicker>> WhereCronDefinitionIsCurrent(
         IQueryable<CronTickerOccurrenceEntity<TCronTicker>> query,
-        TDbContext dbContext)
+        TDbContext dbContext) => WhereCronDefinitionIsCurrent(query, dbContext, null);
+
+    protected IQueryable<CronTickerOccurrenceEntity<TCronTicker>> WhereCronDefinitionIsCurrent(
+        IQueryable<CronTickerOccurrenceEntity<TCronTicker>> query,
+        TDbContext dbContext, string expectedFunction)
         => query.Where(occurrence => dbContext.Set<TCronTicker>().Any(cron =>
             cron.ApplicationNamespaceKey == _runtimePartitionKey &&
             cron.Id == occurrence.CronTickerId &&
-            cron.DefinitionRevision == occurrence.DefinitionRevision));
+            cron.DefinitionRevision == occurrence.DefinitionRevision &&
+            (expectedFunction == null || cron.Function == expectedFunction)));
 
     private IQueryable<CronTickerOccurrenceEntity<TCronTicker>> WhereCronDefinitionIsStale(
         IQueryable<CronTickerOccurrenceEntity<TCronTicker>> query,
@@ -3139,7 +3156,7 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
             // Evidence reads intentionally do not apply the execution revision fence: a quarantined
             // occurrence must remain inspectable with the exact definition payload that is still retained.
             // Discovery/acquisition/queued-to-running updates carry the authoritative revision predicate.
-            .Select(x => x.CronTicker.Request)
+            .Select(x => x.RequestOverride ?? x.CronTicker.Request)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
     }

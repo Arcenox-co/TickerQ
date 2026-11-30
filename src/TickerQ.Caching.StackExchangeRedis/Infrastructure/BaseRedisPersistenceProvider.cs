@@ -1589,12 +1589,6 @@ internal abstract class BaseRedisPersistenceProvider<TTimeTicker, TCronTicker>
         return null;
     }
 
-    public async Task<byte[]> GetTimeTickerRequest(Guid id, CancellationToken cancellationToken)
-    {
-        var ticker = await Serializer.GetAsync<TTimeTicker>(TimeTickerKey(id)).ConfigureAwait(false);
-        return ticker?.Request;
-    }
-
     public async Task UpdateTimeTickersWithUnifiedContext(Guid[] timeTickerIds, InternalFunctionContext functionContext, CancellationToken cancellationToken = default)
     {
         var tickers = await Serializer.LoadByIdsAsync<TTimeTicker>(timeTickerIds, TimeTickerKey, cancellationToken).ConfigureAwait(false);
@@ -1701,8 +1695,12 @@ internal abstract class BaseRedisPersistenceProvider<TTimeTicker, TCronTicker>
         return acquired.ToArray();
     }
 
-    public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
+    public Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
         Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+        => AcquireTimeTickerOnDemandWithRequestAsync(id, executionTime, null, cancellationToken);
+
+    public async Task<TimeTickerEntity> AcquireTimeTickerOnDemandWithRequestAsync(
+        Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         EnsureReconciliationActivationTopology();
@@ -1714,7 +1712,9 @@ internal abstract class BaseRedisPersistenceProvider<TTimeTicker, TCronTicker>
             [(RedisValue)LockHolder, (RedisValue)now.ToString("O"),
              (RedisValue)now.Add(_schedulerOptions.LeaseDuration).ToString("O"),
              (RedisValue)token.ToString(), LuaStatusInProgress, (RedisValue)executionTime.ToUniversalTime().ToString("O"),
-             LuaStatusQueued, (RedisValue)RuntimeActivationEpoch, RuntimeAdmissionMode])
+             LuaStatusQueued, (RedisValue)RuntimeActivationEpoch, RuntimeAdmissionMode,
+             (RedisValue)(request?.Function ?? string.Empty),
+             (RedisValue)(request == null ? string.Empty : Convert.ToBase64String(request.Payload.Span))])
             .ConfigureAwait(false);
         if (result.IsNull) return null;
         var ticker = Serializer.DeserializeOrNull<TTimeTicker>((string)result);
@@ -2511,11 +2511,11 @@ internal abstract class BaseRedisPersistenceProvider<TTimeTicker, TCronTicker>
             return null;
         if (occurrence.Status is TickerStatus.Done or TickerStatus.DueDone or TickerStatus.Failed
             or TickerStatus.Cancelled or TickerStatus.Skipped)
-            return occurrence.CronTicker?.Request ??
+            return occurrence.RequestOverride ?? occurrence.CronTicker?.Request ??
                    (await Serializer.GetAsync<TCronTicker>(CronKey(occurrence.CronTickerId)).ConfigureAwait(false))?.Request;
         var authoritative = await Serializer.GetAsync<TCronTicker>(CronKey(occurrence.CronTickerId)).ConfigureAwait(false);
         return authoritative != null && occurrence.DefinitionRevision == authoritative.DefinitionRevision
-            ? authoritative.Request
+            ? occurrence.RequestOverride ?? authoritative.Request
             : null;
     }
 

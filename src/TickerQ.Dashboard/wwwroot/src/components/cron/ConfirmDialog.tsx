@@ -60,7 +60,7 @@ export function ConfirmDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[440px]"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[440px]"
         onEscapeKeyDown={(event) => {
           // Escape belongs to this dialog, not the detail panel behind it.
           event.stopPropagation();

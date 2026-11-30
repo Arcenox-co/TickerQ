@@ -206,6 +206,9 @@ jobs:
             TickerQ.Caching.StackExchangeRedis
             TickerQ.MongoDB
             TickerQ.Integrations
+            TickerQ.Scripting
+            TickerQ.RemoteExecutor
+            TickerQ.SDK
           )
 
           for line in 8 9 10 11; do

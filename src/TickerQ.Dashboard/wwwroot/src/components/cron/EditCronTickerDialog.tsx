@@ -1,3 +1,4 @@
+import { functionOption } from "@/lib/function-presentation";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -179,7 +180,7 @@ export function EditCronTickerDialog({
   const functionOptions = Array.from(new Set([
     ...(cron?.functionName ? [cron.functionName] : []),
     ...functions.map(item => item.functionName),
-  ])).map(value => ({ value, label: value }));
+  ])).map(value => functionOption(value, functions.find(fn => fn.functionName === value)));
   const editMetadataReady = requestQuery.isSuccess && functionsQuery.isSuccess;
 
   useEffect(() => {
