@@ -1,3 +1,5 @@
+import { functionText } from "@/lib/function-presentation";
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Clock, Code2, Database, Info, RefreshCw, ScrollText } from "lucide-react";
@@ -30,7 +32,7 @@ export default function AboutPage() {
   const [page, setPage] = useState(1);
   const functions = functionsQuery.data;
   const matching = (functions ?? [])
-    .filter(fn => fn.functionName.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter(fn => (fn.functionName + " " + functionText(fn.functionName, fn)).toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => a.functionName.localeCompare(b.functionName));
   const pageSize = 20;
   const pages = Math.max(1, Math.ceil(matching.length / pageSize));
@@ -245,7 +247,7 @@ export default function AboutPage() {
                     {visible.map(fn => (
                       <li key={fn.functionName} className="grid gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-center">
                         <div className="min-w-0 space-y-1">
-                          <span className="block break-all font-mono text-xs font-medium">{fn.functionName}</span>
+                          <span className="block break-all font-mono text-xs font-medium"><FunctionLabel name={fn.functionName} /></span>
                           <span className="block break-all text-xs text-muted-foreground">{fn.cronExpression ? `Default cron: ${fn.cronExpression}` : "No default cron"}</span>
                         </div>
                         <dl className="space-y-1 text-xs">

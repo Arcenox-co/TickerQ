@@ -40,6 +40,8 @@ namespace TickerQ.EntityFrameworkCore.Customizer
             builder.ApplyConfiguration(new IntegrationSettingsConfigurations(schema));
             builder.ApplyConfiguration(new TickerQDefinitionConfigurations(schema));
             builder.ApplyConfiguration(new TickerQPromiseConfigurations(schema));
+            builder.ApplyConfiguration(new TickerQScriptConfigurations(schema));
+            builder.ApplyConfiguration(new WorkerRunConfiguration(schema));
             builder.ApplyConfiguration(new SchedulePolicyConfigurations(schema));
             builder.ApplyConfiguration(new ExecutionLogArchiveConfiguration(schema));
             builder.ApplyConfiguration(new AssistantConversationConfigurations(schema));

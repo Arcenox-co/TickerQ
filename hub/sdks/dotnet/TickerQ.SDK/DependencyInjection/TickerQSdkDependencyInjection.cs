@@ -45,9 +45,11 @@ public static class TickerQSdkDependencyInjection
 
             // Hosted services start in registration order. Function-sync MUST run before the
             // worker stream so ApiUri + WebhookSignature are populated when the stream opens.
-            services.AddHostedService<TickerQFunctionRegistrationHostedService>();
-            // SDK→Hub control stream — Hub still pushes TriggerResync / RemoveFunction to SDK.
-            services.AddHostedService<TickerQSdkControlClient>();
+            if (options.DirectEndpoint == null)
+            {
+                services.AddHostedService<TickerQFunctionRegistrationHostedService>();
+                services.AddHostedService<TickerQSdkControlClient>();
+            }
 
             // Worker stream — single bidi connection that carries both directions of
             // SDK↔Scheduler traffic. Must be a singleton so the persistence provider can

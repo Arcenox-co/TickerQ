@@ -15,6 +15,14 @@ using TickerQ.Utilities.Models;
 
 namespace TickerQ.Tests;
 
+public sealed class LifecycleResultValue
+{
+    public string Text { get; set; }
+}
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(LifecycleResultValue))]
+internal sealed partial class LifecycleResultJsonContext : System.Text.Json.Serialization.JsonSerializerContext;
+
 [Collection("TickerCancellationTokenState")]
 public sealed class LifecycleLoggingTests
 {
@@ -66,6 +74,94 @@ public sealed class LifecycleLoggingTests
         Assert.DoesNotContain("StackTrace", lines[^1].Message);
         if (fail) Assert.Contains("Temporary failure", lines[^1].Message);
         else Assert.DoesNotContain("Temporary failure", lines[^1].Message);
+    }
+
+    [Theory]
+    [InlineData(true, 2000)]
+    [InlineData(true, 100)]
+    [InlineData(false, 2000)]
+    public async Task Handler_logs_the_published_result_once_before_completion(bool includeResults, int maxResultChars)
+    {
+        var options = new ExecutionLogOptions { IncludeResults = includeResults, MaxResultChars = maxResultChars };
+        var store = new InMemoryTickerExecutionLogStore(options);
+        var writer = new TickerLifecycleLogger(store, options, _clock);
+        var provider = Substitute.For<ITickerPersistenceProvider<TimeTickerEntity, CronTickerEntity>>();
+        provider.SupportsResultPublication.Returns(true);
+        provider.SupportsAcknowledgedTerminalUpdates.Returns(true);
+        provider.CommitSuccessfulTickerAsync(Arg.Any<InternalFunctionContext>(), Arg.Any<CancellationToken>()).Returns(true);
+        var manager = new InternalTickerManager<TimeTickerEntity, CronTickerEntity>(provider, _clock,
+            Substitute.For<ITickerQNotificationHubSender>(), new SchedulerOptionsBuilder(), writer);
+        using var services = new ServiceCollection().AddSingleton(writer).BuildServiceProvider();
+        var handler = new TickerExecutionTaskHandler(services, _clock, Substitute.For<ITickerQInstrumentation>(), manager,
+            new SchedulerOptionsBuilder(), Substitute.For<ITickerQFailureNotifier>(), LicenseTestState.Active(_clock), new TickerFunctionConcurrencyGate());
+        var context = Context();
+        context.CachedDelegate = (_, _, execution) =>
+        {
+            execution.SetResult(new LifecycleResultValue { Text = "first" }, LifecycleResultJsonContext.Default.LifecycleResultValue);
+            // Only the last value is published, so only it may be logged.
+            execution.SetResult(new LifecycleResultValue { Text = new string('x', 500) }, LifecycleResultJsonContext.Default.LifecycleResultValue);
+            return Task.CompletedTask;
+        };
+        writer.Queued(context);
+
+        await handler.ExecuteTaskAsync(context, isDue: false);
+
+        var lines = store.GetTail(context.TickerId);
+        var results = lines.Where(x => x.LifecycleEvent == TickerLifecycleEvent.Result).ToList();
+        if (!includeResults)
+        {
+            Assert.Empty(results);
+            return;
+        }
+        var result = Assert.Single(results);
+        Assert.StartsWith("Result: {\"Text\":\"xxx", result.Message);
+        Assert.Equal(TickerStatus.Done, result.Status);
+        Assert.DoesNotContain("first", result.Message);
+        Assert.Equal(new[] { TickerLifecycleEvent.Queued, TickerLifecycleEvent.Started, TickerLifecycleEvent.Result, TickerLifecycleEvent.Completed },
+            lines.Select(x => x.LifecycleEvent));
+        if (maxResultChars == 100)
+        {
+            Assert.Contains("cut at 100", result.Message);
+            Assert.True(result.Message.Length < 200);
+        }
+        else
+        {
+            Assert.EndsWith("\"}", result.Message);
+            Assert.Contains(new string('x', 500), result.Message);
+        }
+    }
+
+    [Fact]
+    public async Task Handler_logs_no_result_for_a_failed_attempt()
+    {
+        var options = new ExecutionLogOptions();
+        var store = new InMemoryTickerExecutionLogStore(options);
+        var writer = new TickerLifecycleLogger(store, options, _clock);
+        var provider = Substitute.For<ITickerPersistenceProvider<TimeTickerEntity, CronTickerEntity>>();
+        provider.SupportsResultPublication.Returns(true);
+        provider.SupportsAcknowledgedTerminalUpdates.Returns(true);
+        provider.CommitSuccessfulTickerAsync(Arg.Any<InternalFunctionContext>(), Arg.Any<CancellationToken>()).Returns(true);
+        provider.CommitTerminalTickerAsync(Arg.Any<InternalFunctionContext>(), Arg.Any<CancellationToken>()).Returns(true);
+        var manager = new InternalTickerManager<TimeTickerEntity, CronTickerEntity>(provider, _clock,
+            Substitute.For<ITickerQNotificationHubSender>(), new SchedulerOptionsBuilder(), writer);
+        using var services = new ServiceCollection().AddSingleton(writer).BuildServiceProvider();
+        var handler = new TickerExecutionTaskHandler(services, _clock, Substitute.For<ITickerQInstrumentation>(), manager,
+            new SchedulerOptionsBuilder(), Substitute.For<ITickerQFailureNotifier>(), LicenseTestState.Active(_clock), new TickerFunctionConcurrencyGate());
+        var context = Context(TickerType.CronTickerOccurrence);
+        context.CachedDelegate = (_, _, execution) =>
+        {
+            execution.SetResult(new LifecycleResultValue { Text = "never published" }, LifecycleResultJsonContext.Default.LifecycleResultValue);
+            throw new InvalidOperationException("late failure");
+        };
+        writer.Created(context.TickerId, context.FunctionName, context.Type, _clock.UtcNow, context.RuntimePartitionKey);
+        writer.Queued(context);
+
+        await handler.ExecuteTaskAsync(context, isDue: false);
+
+        var lines = store.GetTail(context.TickerId);
+        var sequence = string.Join(", ", lines.Select(x => $"{x.LifecycleEvent}:{x.Status}"));
+        Assert.DoesNotContain(lines, x => x.LifecycleEvent == TickerLifecycleEvent.Result);
+        Assert.True(lines[^1] is { LifecycleEvent: TickerLifecycleEvent.Completed, Status: TickerStatus.Failed }, sequence);
     }
 
     [Theory]

@@ -6,6 +6,12 @@ namespace TickerQ.Dashboard.Infrastructure;
 
 // ===== Request bodies (writes) =====
 
+internal sealed class JobRequestOverrideBody
+{
+    public required string Function { get; set; }
+    public required byte[]? Request { get; set; }
+}
+
 internal sealed class AddTimeTickerRequest
 {
     public string Function { get; set; } = string.Empty;
@@ -43,6 +49,7 @@ internal sealed class UpdateTimeTickerRequest
 internal sealed class DuplicateTimeTickerRequest
 {
     public System.DateTime? ExecutionTime { get; set; }
+    public JobRequestOverrideBody? RequestOverride { get; set; }
 }
 
 internal sealed class AddCronTickerRequest
@@ -390,3 +397,5 @@ internal sealed class TickerLogBatchItemResponse
     public bool Reset { get; set; }
     public TickerLogTailResponseBody Tail { get; set; } = new();
 }
+
+internal sealed record ResolveWorkerRunRequest(string Note);

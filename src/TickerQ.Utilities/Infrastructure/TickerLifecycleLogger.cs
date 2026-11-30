@@ -13,7 +13,7 @@ using TickerQ.Utilities.Models;
 
 namespace TickerQ.Utilities.Infrastructure;
 
-internal enum TickerLifecycleEvent : byte { None, Created, Queued, Started, RetryScheduled, Completed, ChainLaunched, Progress }
+internal enum TickerLifecycleEvent : byte { None, Created, Queued, Started, RetryScheduled, Completed, ChainLaunched, Progress, Result }
 
 /// <summary>Best-effort lifecycle diagnostics, sharing the application's bounded execution-log tail.</summary>
 internal sealed class TickerLifecycleLogger(ITickerExecutionLogStore store, ExecutionLogOptions options, ITickerClock clock)
@@ -84,6 +84,28 @@ internal sealed class TickerLifecycleLogger(ITickerExecutionLogStore store, Exec
         var detail = string.IsNullOrWhiteSpace(message) ? "" : $" — {message}";
         Write(context, TickerLifecycleEvent.Progress, TickerStatus.InProgress,
             $"Progress {percent}%{detail}", update.UpdatedAtUtc, eventId: Guid.NewGuid());
+    }
+
+    /// <summary>
+    /// The value a successful execution published through <c>SetResult</c> (or a generated <c>ResultType</c>),
+    /// written once when the result is attached to the terminal write, so the log ends with what the job produced.
+    /// A failed, cancelled or skipped attempt publishes nothing, so nothing is logged for it.
+    /// </summary>
+    public void ResultPublished(InternalFunctionContext context)
+    {
+        if (!options.IncludeResults || !IsEnabled(LogLevel.Information)) return;
+        var envelope = context.ResultEnvelope;
+        if (envelope == null) return;
+
+        string text = null;
+        if (envelope.MediaType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
+            text = Encoding.UTF8.GetString(envelope.Payload.Span);
+        text ??= $"{envelope.PayloadLength:N0} bytes ({envelope.MediaType ?? "unknown media type"})";
+        if (text.Length > options.MaxResultChars)
+            text = text[..options.MaxResultChars] +
+                   $"… ({text.Length.ToString("N0", CultureInfo.InvariantCulture)} characters, cut at {options.MaxResultChars.ToString("N0", CultureInfo.InvariantCulture)})";
+
+        Write(context, TickerLifecycleEvent.Result, context.Status, "Result: " + text);
     }
 
     public void Committed(InternalFunctionContext context)

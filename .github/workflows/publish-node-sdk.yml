@@ -1,0 +1,112 @@
+name: Publish Node.js SDK
+
+on:
+  push:
+    tags: ['node-sdk-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Test and pack @tickerq/sdk
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: hub/sdks/node
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check release tag against package.json
+        if: github.event_name == 'push'
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$GITHUB_REF_NAME" != "node-sdk-v$version" ]]; then
+            echo "::error::Expected node-sdk-v$version for this package version"
+            exit 1
+          fi
+      - run: npm ci --include=dev
+      - run: npm test
+      - run: npm run verify:public-terms
+      - name: Pack and verify the release archive
+        id: pack
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          archive=$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")
+          python3 "$GITHUB_WORKSPACE/scripts/validate-node-package.py" \
+            --archive "$RUNNER_TEMP/$archive" --version "$version" \
+            --commercial-license "$GITHUB_WORKSPACE/LICENSE.md" \
+            --third-party-notices "$GITHUB_WORKSPACE/THIRD-PARTY-NOTICES.md"
+          tar -xOzf "$RUNNER_TEMP/$archive" package/protos/worker_service.proto | cmp - protos/worker_service.proto
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Upload verified npm tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-sdk-${{ steps.pack.outputs.version }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ steps.pack.outputs.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish to npm
+    needs: package
+    if: github.event_name == 'push' && github.repository == 'Arcenox-co/TickerQ'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@tickerq/sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: release
+          merge-multiple: true
+      - name: Publish the verified tarball using npm Trusted Publishing
+        working-directory: release
+        shell: bash
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          archive="tickerq-sdk-$VERSION.tgz"
+          registry=https://registry.npmjs.org
+          status=$(curl --silent --show-error --retry 2 --output "$RUNNER_TEMP/npm-version.json" \
+            --write-out '%{http_code}' "$registry/@tickerq%2fsdk/$VERSION")
+          case "$status" in
+            200)
+              local_integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+              published_integrity=$(jq -er '.dist.integrity' "$RUNNER_TEMP/npm-version.json")
+              if [[ "$published_integrity" != "$local_integrity" ]]; then
+                echo "::error::@tickerq/sdk@$VERSION already exists with different contents"
+                exit 1
+              fi
+              echo "@tickerq/sdk@$VERSION is already published with the verified contents"
+              exit 0 ;;
+            404) ;;
+            *) echo "::error::npm registry version lookup returned HTTP $status"; exit 1 ;;
+          esac
+          dist_tag=latest
+          if [[ "${VERSION%%+*}" == *-* ]]; then dist_tag=next; fi
+          npm publish "./$archive" --registry "$registry" --access public --tag "$dist_tag" --ignore-scripts

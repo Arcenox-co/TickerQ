@@ -3,9 +3,17 @@ using TickerQ.Utilities.Enums;
 
 namespace TickerQ.Utilities.DashboardDtos
 {
+    public sealed class RemoteFunctionOrigin
+    {
+        public string Name { get; init; }
+        public string Worker { get; init; }
+        public string Runtime { get; init; }
+    }
+
     public class FunctionInfoDto
     {
         public string FunctionName { get; set; }
+        public RemoteFunctionOrigin Origin { get; set; }
 
         /// <summary>Canonical request-contract version. Always positive, including request-less functions.</summary>
         public int ContractVersion { get; set; }
@@ -24,6 +32,9 @@ namespace TickerQ.Utilities.DashboardDtos
 
         /// <summary>Per-function execution limit on this host. Non-positive means no limit; null means unavailable.</summary>
         public int? MaxConcurrency { get; set; }
+
+        /// <summary>Where the function comes from: <c>code</c>, <c>script</c> (dashboard-authored) or <c>remote</c> (an SDK node).</summary>
+        public string Source { get; set; }
     }
 
     public class FunctionRequestContractDto

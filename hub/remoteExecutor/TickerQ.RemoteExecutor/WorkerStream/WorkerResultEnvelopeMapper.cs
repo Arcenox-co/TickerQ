@@ -47,6 +47,8 @@ internal static class WorkerResultEnvelopeMapper
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(context);
 
+        if (result.HasRetryCount) context.AcceptWorkerRetryCount(result.RetryCount);
+
         // Cancellation dominates every other terminal flag. This deliberately rejects a
         // contradictory success+cancelled response as cancellation and never trusts its result.
         if (result.Cancelled)

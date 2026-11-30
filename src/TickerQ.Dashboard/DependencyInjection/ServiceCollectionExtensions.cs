@@ -342,6 +342,7 @@ namespace TickerQ.Dashboard.DependencyInjection
             {
                 BasePath = frontendBasePath,
                 IntegrationsEnabled = httpContext.RequestServices.GetService<TickerQ.Utilities.Integrations.ITickerIntegrationAdminService>() != null,
+                ScriptsEnabled = httpContext.RequestServices.GetService<TickerQ.Utilities.Scripting.ITickerScriptService>() != null,
                 BackendDomain = config.BackendDomain,
                 ApplicationNamespace = schedulerOptions?.ApplicationNamespace,
                 Version = PackageVersion.Value,

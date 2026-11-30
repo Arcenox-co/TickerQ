@@ -15,6 +15,10 @@ Execution tails also include structured `[scheduler]` entries by default:
 - Queued when the scheduler queues an execution; immediate runs can go directly to running.
 - Running at the start of each function attempt.
 - Retry scheduled, including its delay and the previous failure message.
+- Result, once, when a successful attempt publishes one with `SetResult`, a generated `ResultType`, or a
+  script's `ctx.setResult`: the JSON the next chain step will read, cut at `MaxResultChars` (2,000 by
+  default) with the full length noted. Failed, cancelled and skipped attempts publish nothing, so they
+  log no result. Set `logs.IncludeResults = false` to leave results out.
 - Completed, failed, cancelled, or skipped after the outcome is acknowledged, with duration and retry count.
 
 Each child has its own entries. A recurring cron's trigger reports **Recurring chain

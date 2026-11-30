@@ -55,6 +55,10 @@ local eligible = status == tonumber(ARGV[7]) or
    (not lease or lease == cjson.null or lease == '' or tostring(lease) <= ARGV[2]))
 if not eligible then return nil end
 
+if ARGV[16] and ARGV[16] ~= '' then
+  if (cron['Function'] or cron['function']) ~= ARGV[16] then return nil end
+  obj['RequestOverride'] = ARGV[17]; obj['requestOverride'] = nil
+end
 obj['ExecutionTime'] = ARGV[6]; obj['executionTime'] = nil
 obj['Status'] = tonumber(ARGV[5]); obj['status'] = nil
 obj['LockHolder'] = ARGV[1]; obj['lockHolder'] = nil

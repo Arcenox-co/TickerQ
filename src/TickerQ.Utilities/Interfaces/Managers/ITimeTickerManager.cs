@@ -40,6 +40,9 @@ namespace TickerQ.Utilities.Interfaces.Managers
         /// <summary>Atomically admits a root ticker to run now. An active ticker or chain child cannot be acquired. Success means accepted, not completed; AffectedRows is 1.</summary>
         Task<TickerResult<TTimeTicker>> RunNowAsync(Guid id, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("This manager does not support running time tickers on demand.");
+        /// <summary>Persists the selected job's replacement input atomically with acquisition.</summary>
+        Task<TickerResult<TTimeTicker>> RunNowWithRequestAsync(Guid id, TickerRerunRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("This manager does not support editing a request during a rerun.");
         /// <summary>
         /// Retries the selected job in its existing chain. Completed ancestors and unaffected grouped
         /// branches are reused, while the selected job and every affected downstream condition are
@@ -47,6 +50,9 @@ namespace TickerQ.Utilities.Interfaces.Managers
         /// </summary>
         Task<TickerResult<TTimeTicker>> RetryFromAsync(Guid id, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("This manager does not support retrying a chain from a selected job.");
+        /// <summary>Persists the selected job's replacement input atomically with acquisition.</summary>
+        Task<TickerResult<TTimeTicker>> RetryFromWithRequestAsync(Guid id, TickerRerunRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("This manager does not support editing a request during a rerun.");
         /// <summary>
         /// Requests cooperative cancellation of one running execution in this runtime partition. The
         /// execution is signalled directly when it runs on this host; otherwise, when the persistence

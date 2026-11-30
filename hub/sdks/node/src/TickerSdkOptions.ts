@@ -6,6 +6,18 @@ export const TICKERQ_SDK_CONSTANTS = {
 } as const;
 
 export class TickerSdkOptions {
+    /** Direct Core gRPC origin. No Hub or inbound callback server is required. */
+    coreGrpcUri: string | null = null;
+
+    connectToCore(url: string): this {
+        const uri = new URL(url);
+        const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname);
+        if ((uri.protocol !== 'https:' && !(uri.protocol === 'http:' && loopback))
+            || uri.username || uri.password || uri.search || uri.hash || uri.pathname !== '/')
+            throw new Error('Core must be an HTTPS origin; HTTP loopback is allowed for development.');
+        this.coreGrpcUri = uri.origin;
+        return this;
+    }
     /** Scheduler URL — updated after sync with Hub. */
     apiUri: string | null = null;
 
@@ -70,10 +82,10 @@ export class TickerSdkOptions {
         if (!this.apiKey) {
             throw new Error('TickerQ SDK: ApiKey is required. Call setApiKey().');
         }
-        if (!this.apiSecret) {
+        if (!this.coreGrpcUri && !this.apiSecret) {
             throw new Error('TickerQ SDK: ApiSecret is required. Call setApiSecret().');
         }
-        if (!this.callbackUri) {
+        if (!this.coreGrpcUri && !this.callbackUri) {
             throw new Error('TickerQ SDK: CallbackUri is required. Call setCallbackUri().');
         }
         if (!this.nodeName) {

@@ -31,6 +31,10 @@ local status = tonumber(obj['Status'] or obj['status'])
 local holder = obj['LockHolder'] or obj['lockHolder']
 if status == tonumber(ARGV[5]) then return nil end
 if status == tonumber(ARGV[7]) and holder and holder ~= '' and holder ~= cjson.null and holder ~= ARGV[1] then return nil end
+if ARGV[10] and ARGV[10] ~= '' then
+  if (obj['Function'] or obj['function']) ~= ARGV[10] then return nil end
+  obj['Request'] = ARGV[11]; obj['request'] = nil
+end
 obj['LockHolder'] = ARGV[1]; obj['lockHolder'] = nil
 obj['LockedAt'] = ARGV[2]; obj['lockedAt'] = nil
 obj['LeaseUntil'] = ARGV[3]; obj['leaseUntil'] = nil

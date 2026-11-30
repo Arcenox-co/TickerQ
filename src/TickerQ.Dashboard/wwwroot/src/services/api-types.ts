@@ -156,6 +156,7 @@ export interface ChainExecutionSummaryDto {
 }
 
 export interface TimeTickerFlatDto {
+  chainWorkerFunctions?: string[] | null;
   chainSummary?: ChainExecutionSummaryDto | null;
   type?: ExecutionType;
   cronTickerId?: string | null;
@@ -211,6 +212,7 @@ export interface CronChainTemplate {
 }
 
 export interface CronTickerFlatDto {
+  chainWorkerFunctions?: string[] | null;
   lastRunChainRootId?: string | null;
   lastRunChainSummary?: ChainExecutionSummaryDto | null;
   skipIfAlreadyRunning: boolean;
@@ -242,6 +244,7 @@ export interface CronTickerFlatDto {
 }
 
 export interface CronOccurrenceFlatDto {
+  chainWorkerFunctions?: string[] | null;
   chainSummary?: ChainExecutionSummaryDto | null;
   chainRootId?: string | null;
   chainLockHolder?: string | null;
@@ -264,6 +267,7 @@ export interface CronOccurrenceFlatDto {
 }
 
 export interface ExecutionFlatDto {
+  chainWorkerFunctions?: string[] | null;
   chainSummary?: ChainExecutionSummaryDto | null;
   chainRootId?: string | null;
   id: string;
@@ -306,6 +310,24 @@ export interface NextTickerDto {
   type: ExecutionType;
 }
 
+export interface WorkerNodeDto {
+  name: string;
+  runtime?: string;
+  instanceId: string;
+  runtimeVersion: string;
+  connectedAt: string | null;
+  lastHeartbeat: string | null;
+  healthStatus: NodeHealthStatus;
+  functionCount: number;
+  activeJobs: number | null;
+  queuedJobs: number | null;
+}
+
+export interface DashboardCluster {
+  schedulers: NodeDto[];
+  workers: WorkerNodeDto[];
+}
+
 export interface NodeDto {
   nodeKey: string;
   nodeName: string;
@@ -342,6 +364,7 @@ export interface FunctionRequestContractDto {
 }
 
 export interface FunctionInfoDto {
+  origin?: { name: string; worker: string; runtime: string } | null;
   functionName: string;
   contractVersion: number;
   requestContract: FunctionRequestContractDto | null;
@@ -351,6 +374,8 @@ export interface FunctionInfoDto {
   cronExpression: string | null;
   /** Per-function execution limit. Non-positive means no limit; null means unavailable. */
   maxConcurrency: number | null;
+  /** Where the function comes from: compiled code, a dashboard-authored script, or a remote SDK node. */
+  source: "code" | "script" | "remote";
 }
 
 export interface GraphBucketCountDto {
@@ -376,7 +401,9 @@ export interface NodeJobCount {
 // ===== Filter request bodies =====
 
 export interface TimeTickerQueryFilter {
+  workerName?: string | null;
   functionName?: string | null;
+  functionKey?: string | null;
   statuses?: TickerStatus[] | null;
   scheduledFrom?: string | null;
   scheduledTo?: string | null;
@@ -392,7 +419,9 @@ export interface TimeTickerQueryFilter {
 }
 
 export interface CronTickerQueryFilter {
+  workerName?: string | null;
   functionName?: string | null;
+  functionKey?: string | null;
   lastRunStatuses?: TickerStatus[] | null;
   expression?: string | null;
   search?: string | null;
@@ -413,9 +442,11 @@ export interface CronOccurrenceQueryFilter {
 }
 
 export interface ExecutionQueryFilter {
+  workerName?: string | null;
   types?: ExecutionType[] | null;
   statuses?: TickerStatus[] | null;
   functionName?: string | null;
+  functionKey?: string | null;
   executedFrom?: string | null;
   executedTo?: string | null;
   search?: string | null;
@@ -459,8 +490,14 @@ export interface UpdateTimeTickerRequest {
   maximumLatenessSeconds?: number | null;
 }
 
+export interface JobRequestOverride {
+  function: string;
+  request: string | null;
+}
+
 export interface DuplicateTimeTickerRequest {
   executionTime?: string | null;
+  requestOverride?: JobRequestOverride;
 }
 
 export interface AddCronTickerRequest {
@@ -714,7 +751,7 @@ export interface TickerResultPayloadResponse {
 }
 
 export interface TickerLogLine {
-  lifecycleEvent?: "Created" | "Queued" | "Started" | "RetryScheduled" | "Completed" | "ChainLaunched" | null;
+  lifecycleEvent?: "Created" | "Queued" | "Started" | "RetryScheduled" | "Completed" | "ChainLaunched" | "Progress" | "Result" | null;
   status?: TickerStatus | null;
   attempt?: number;
   id?: string;

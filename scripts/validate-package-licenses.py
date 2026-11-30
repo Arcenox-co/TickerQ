@@ -19,6 +19,9 @@ COMMERCIAL_PACKAGE_IDS = {
     "TickerQ.Instrumentation.OpenTelemetry",
     "TickerQ.MongoDB",
     "TickerQ.Integrations",
+    "TickerQ.Scripting",
+    "TickerQ.RemoteExecutor",
+    "TickerQ.SDK",
 }
 EXPECTED_PACKAGE_IDS = COMMERCIAL_PACKAGE_IDS
 EXPECTED_PACKAGE_IDS_BY_FOLD = {

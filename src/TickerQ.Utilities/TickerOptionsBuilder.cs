@@ -103,6 +103,11 @@ namespace TickerQ.Utilities
 
         internal Action<IServiceCollection> ExternalProviderConfigServiceAction { get; set; }
         internal Action<IServiceCollection> DashboardServiceAction { get; set; }
+        /// <summary>
+        /// Runs right after the initializer hosted service is registered, so a package can register a hosted
+        /// service that starts after startup reconciliation and before the scheduler polls.
+        /// </summary>
+        internal Action<IServiceCollection> PostInitializerServiceAction { get; set; }
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
         private Type _tickerExceptionHandlerType;
 

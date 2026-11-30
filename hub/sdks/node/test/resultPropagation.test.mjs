@@ -89,6 +89,7 @@ new TickerFunctionBuilder('ProducesResult')
   .handle(async ctx => ctx.setResult({ ok: true }));
 const resultInfo = TickerFunctionProvider.tickerFunctionResultInfos.get('ProducesResult');
 assert.ok(resultInfo?.resultContract);
+assert.equal(resultInfo.resultContract.required, false, 'result contract fingerprints must match Core optional envelopes');
 assert.match(resultInfo.resultContract.fingerprint, /^sha256:[0-9a-f]{64}$/);
 assert.equal(resultInfo.resultContract.schemaJson, '{"properties":{"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}');
 

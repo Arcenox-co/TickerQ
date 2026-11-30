@@ -21,7 +21,7 @@ internal static class OnDemandCronOccurrenceExecution
         Guid occurrenceId,
         DateTime utcNow,
         CancellationToken cancellationToken,
-        ILogger logger = null)
+        ILogger logger = null, TickerRerunRequest request = null)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
@@ -29,8 +29,9 @@ internal static class OnDemandCronOccurrenceExecution
             throw new InvalidOperationException(
                 "The scheduler must be running and licensed before a cron occurrence can be re-run.");
 
-        var acquired = await persistence.AcquireCronOccurrenceOnDemandAsync(
-            occurrenceId, utcNow, cancellationToken).ConfigureAwait(false);
+        var acquired = await (request == null
+            ? persistence.AcquireCronOccurrenceOnDemandAsync(occurrenceId, utcNow, cancellationToken)
+            : persistence.AcquireCronOccurrenceOnDemandWithRequestAsync(occurrenceId, utcNow, request, cancellationToken)).ConfigureAwait(false);
         if (acquired?.CronTicker == null) return false;
 
         var cron = acquired.CronTicker;

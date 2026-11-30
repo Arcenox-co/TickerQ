@@ -34,6 +34,6 @@
     <Protobuf Include="Protos\tunnel_service.proto" GrpcServices="Client" />
     <Protobuf Include="Protos\hub_service.proto" GrpcServices="Client" />
     <Protobuf Include="Protos\hub_webhook_service.proto" GrpcServices="Server" />
-    <Protobuf Include="Protos\worker_service.proto" GrpcServices="Server" />
+    <Protobuf Include="Protos\worker_service.proto" GrpcServices="Both" />
   </ItemGroup>
 </Project>

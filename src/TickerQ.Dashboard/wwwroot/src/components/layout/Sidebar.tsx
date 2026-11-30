@@ -12,6 +12,7 @@ import {
   Server,
   CalendarClock,
   Handshake,
+  FileCode2,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -45,6 +46,8 @@ const navGroups: { label: string; items: NavItem[] }[] = [
     items: [
       { path: "/schedule-policies", label: "Schedule Policies", icon: CalendarClock },
       { path: "/promises", label: "Promises", icon: Handshake },
+      // Always visible: without TickerQ.Scripting the page explains how to add it.
+      { path: "/scripts", label: "Scripts", icon: FileCode2 },
     ],
   },
   {

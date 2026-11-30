@@ -19,6 +19,7 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(TickerQNpgsqlEfVersion)" />
     <!-- Conformance suite targets (opt-in through TICKERQ_CONFORMANCE_* connection strings). -->
     <PackageReference Include="MySql.EntityFrameworkCore" Version="$(TickerQMySqlEfVersion)" />
+    <PackageReference Include="MySqlConnector" Version="2.6.1" PrivateAssets="all" Condition="'$(TickerQMicrotingEfVersion)' != ''" />
     <PackageReference Include="Microting.EntityFrameworkCore.MySql" Version="$(TickerQMicrotingEfVersion)" Condition="'$(TickerQMicrotingEfVersion)' != ''" />
     <PackageReference Include="Oracle.EntityFrameworkCore" Version="$(TickerQOracleEfVersion)" Condition="'$(TickerQOracleEfVersion)' != ''" />
     <PackageReference Include="NSubstitute" Version="5.3.0" />
@@ -52,6 +53,7 @@
     <ProjectReference Include="..\..\src\TickerQ.EntityFrameworkCore\TickerQ.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\TickerQ.Dashboard\TickerQ.Dashboard.csproj" />
     <ProjectReference Include="..\..\src\TickerQ.Integrations\TickerQ.Integrations.csproj" />
+    <ProjectReference Include="..\..\src\TickerQ.Scripting\TickerQ.Scripting.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -60,6 +62,8 @@
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/CronChainContract.cs" Link="Shared/CronChainContract.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Shared/PromiseStateStoreContract.cs" Link="Shared/PromiseStateStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/WorkerRunStoreContract.cs" Link="Shared/WorkerRunStoreContract.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/ScriptStoreContract.cs" Link="Shared/ScriptStoreContract.cs" /></ItemGroup>
   <ItemGroup>
     <!-- The Dashboard API suite, run against this provider's database in Docker. -->
     <Compile Include="../Shared/DashboardApi/*.cs" LinkBase="Shared/DashboardApi" />

@@ -16,6 +16,7 @@ public class TickerQRemoteExecutionOptions
     internal string HubGrpcEndpointUrl => TickerQRemoteExecutorConstants.HubGrpcBaseUrl;
 
     internal string? WebHookSignature { get; set; }
+    internal WorkerStream.NodeWorkerOptions? DirectNodeWorkers { get; set; }
 
     internal bool AllowPrivateNodeCallbackAddressesForLocalDevelopment { get; private set; }
 
@@ -83,6 +84,7 @@ public class TickerQRemoteExecutionOptions
     /// <exception cref="InvalidOperationException">Thrown when required options are missing.</exception>
     internal void Validate()
     {
+        if (DirectNodeWorkers != null) { DirectNodeWorkers.Validate(); return; }
         if (string.IsNullOrWhiteSpace(ApiKey))
             throw new InvalidOperationException(
                 "TickerQ RemoteExecutor configuration is invalid: ApiKey is required. " +

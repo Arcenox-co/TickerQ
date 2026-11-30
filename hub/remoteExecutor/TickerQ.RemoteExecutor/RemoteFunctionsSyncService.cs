@@ -29,6 +29,7 @@ public class RemoteFunctionsSyncService : BackgroundService
     private readonly Func<DefinedCronTickerSeed[], CancellationToken, Task>? _migrateDefinedCronTickers;
     private readonly ILogger<RemoteFunctionsSyncService>? _logger;
     private readonly RemoteExecutorPersistenceCapabilities _capabilities;
+    private readonly WorkerStream.NodeGrpcTransport? _nodeTransport;
 
     public RemoteFunctionsSyncService(
         TickerQRemoteExecutionOptions options,
@@ -36,6 +37,7 @@ public class RemoteFunctionsSyncService : BackgroundService
         ILogger<RemoteFunctionsSyncService>? logger = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _nodeTransport = serviceProvider.GetService<WorkerStream.NodeGrpcTransport>();
         var internalTickerManager = serviceProvider.GetService<IInternalTickerManager>();
         _migrateDefinedCronTickers = internalTickerManager == null
             ? null
@@ -158,7 +160,8 @@ public class RemoteFunctionsSyncService : BackgroundService
         // Other exceptions are NOT caught and will propagate — fail fast on programming errors.
     }
 
-    internal async Task RegisterFunctionsFromResponse(GetRegisteredFunctionsResponse response, CancellationToken cancellationToken)
+    internal async Task RegisterFunctionsFromResponse(GetRegisteredFunctionsResponse response, CancellationToken cancellationToken, bool migrateDefinedCrons = true,
+        IReadOnlyDictionary<string, TickerResultContract>? resultContracts = null)
     {
         // Build only the REMOTE slice from the Hub response. The merged frozen registry is
         // composed by TickerFunctionProvider.MergeRemoteSnapshot, which publishes the remote
@@ -273,7 +276,7 @@ public class RemoteFunctionsSyncService : BackgroundService
                     continue;
                 }
 
-                // Runtime routing is explicit. Dotnet SDKs use the persistent worker stream;
+                // .NET and Python workers use the persistent ExecuteFunction stream;
                 // Node SDKs execute through their signed callback and return a terminal outcome
                 // for Core to finalize exactly once.
                 TickerFunctionDelegate functionDelegate;
@@ -295,15 +298,29 @@ public class RemoteFunctionsSyncService : BackgroundService
                     }
                     functionDelegate = NodeCallbackExecutionDelegateFactory.Create(
                         node.CallbackUrl,
-                        () => _options.WebHookSignature,
+                        () => _options.DirectNodeWorkers?.SigningSecret(node.NodeName) ?? _options.WebHookSignature,
                         nodeEpoch,
-                        _options.AllowPrivateNodeCallbackAddressesForLocalDevelopment);
+                        _options.AllowPrivateNodeCallbackAddressesForLocalDevelopment,
+                        _nodeTransport?.Client);
+                    if (_nodeTransport != null)
+                    {
+                        var dispatch = functionDelegate;
+                        functionDelegate = (ct, sp, ctx) =>
+                        {
+                            if (!_nodeTransport.IsConnected(node.NodeName, nodeEpoch))
+                                throw new TickerQ.Utilities.Exceptions.SdkOfflineSkipException($"Node worker '{node.NodeName}' is offline.");
+                            return dispatch(ct, sp, ctx);
+                        };
+                    }
                 }
                 else
                 {
-                    functionDelegate = RemoteExecutionDelegateFactory.Create(node.NodeName);
+                    functionDelegate = RemoteExecutionDelegateFactory.Create(node.NodeName,
+                        _options.DirectNodeWorkers != null ? Guid.Parse(node.NodeEpoch) : null, node.SdkType);
                 }
 
+                if (_options.DirectNodeWorkers != null)
+                    functionDelegate = WorkerStream.WorkerRunDispatch.Track(functionDelegate);
                 var priority = (TickerTaskPriority)(int)function.TaskPriority;
                 var cronExpression = function.NodeExpression ?? string.Empty;
 
@@ -326,7 +343,16 @@ public class RemoteFunctionsSyncService : BackgroundService
                     priority,
                     cronExpression,
                     contractVersion,
-                    requestContract);
+                    requestContract,
+                    resultContracts != null && resultContracts.TryGetValue(qualifiedName, out var resultContract) ? resultContract : null)
+                {
+                    RemoteOrigin = new TickerQ.Utilities.DashboardDtos.RemoteFunctionOrigin
+                    {
+                        Name = function.FunctionName,
+                        Worker = node.NodeName,
+                        Runtime = IsNodeSdk(node.SdkType) ? "nodejs" : node.SdkType
+                    }
+                };
                 if (function.RequestContract?.HasFingerprint == true
                     && !string.Equals(
                         function.RequestContract.Fingerprint,
@@ -409,7 +435,7 @@ public class RemoteFunctionsSyncService : BackgroundService
             "Merged {RemoteCount} remote functions (local source-gen entries preserved)",
             remoteFunctionDict.Count);
 
-        if (_migrateDefinedCronTickers != null)
+        if (migrateDefinedCrons && _migrateDefinedCronTickers != null)
         {
             await _migrateDefinedCronTickers(
                 cronSeeds.ToArray(),

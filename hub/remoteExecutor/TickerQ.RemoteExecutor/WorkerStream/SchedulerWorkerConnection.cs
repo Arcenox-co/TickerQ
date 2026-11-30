@@ -69,7 +69,10 @@ public sealed class SchedulerWorkerConnection : IAsyncDisposable
     /// <summary>
     /// Sends an ExecuteFunction and awaits the matching ExecutionResult by request_id.
     /// </summary>
-    public async Task<ExecutionResult> ExecuteFunctionAsync(ExecuteFunction request, TimeSpan timeout, CancellationToken ct)
+    public Task<ExecutionResult> ExecuteFunctionAsync(ExecuteFunction request, TimeSpan timeout, CancellationToken ct)
+        => ExecuteFunctionAsync(request, timeout, ct, confirmCancellation: false);
+
+    internal async Task<ExecutionResult> ExecuteFunctionAsync(ExecuteFunction request, TimeSpan timeout, CancellationToken ct, bool confirmCancellation)
     {
         if (string.IsNullOrEmpty(request.RequestId))
             request.RequestId = Guid.NewGuid().ToString("N");
@@ -87,6 +90,11 @@ public sealed class SchedulerWorkerConnection : IAsyncDisposable
             // The caller owns this exact dispatch and connection. Correlate the cancel
             // before returning cancellation so a newer/older same-ticker generation is untouched.
             await TrySendExecutionCancellationAsync(request).ConfigureAwait(false);
+            if (confirmCancellation)
+            {
+                try { return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+                catch (Exception ex) { throw new WorkerOutcomeUnknownException("Worker cancellation was requested but its final outcome was not received.", ex); }
+            }
             throw;
         }
         catch (TimeoutException)

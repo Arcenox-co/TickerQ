@@ -171,6 +171,9 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
     #endregion
 
     #region Time_Ticker_Shared_Methods
+    public async Task<byte[]> GetTimeTickerRequest(Guid id, CancellationToken cancellationToken)
+        => (await GetTimeTickerById(id, cancellationToken).ConfigureAwait(false))?.Request;
+
     public async Task<TTimeTicker> GetTimeTickerById(Guid id, CancellationToken cancellationToken = default)
     {
         var root = await Serializer.GetAsync<TTimeTicker>(TimeTickerKey(id)).ConfigureAwait(false);
@@ -323,7 +326,7 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
                 !current.TryGetValue(ticker.Id, out var previous) ||
                 !TimeTickerConfigurationSnapshot.TryFlatten(new[] { previous }, out var previousSubtree) ||
                 incoming.Count != previousSubtree.Count || incoming.Values.Any(row =>
-                    !previousSubtree.TryGetValue(row.Id, out var old) || !TimeTickerConfigurationSnapshot.Matches(old, row)))
+                    !previousSubtree.TryGetValue(row.Id, out var old) || !TimeTickerConfigurationSnapshot.TryBindForUpdate(old, row)))
                 continue;
             ticker.UpdatedAt = Clock.UtcNow;
             TTimeTicker replacement;
@@ -369,8 +372,12 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
         return updated;
     }
 
-    public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
+    public Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
         Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+        => AcquireTimeTickerChainRetryWithRequestAsync(id, executionTime, null, cancellationToken);
+
+    public async Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryWithRequestAsync(
+        Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (RuntimeAdmissionMisconfigured) return null;
@@ -392,7 +399,7 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
 
         var now = Clock.UtcNow;
         var plan = TimeTickerChainRetryPlanner.Prepare(
-            root, id, LockHolder, executionTime, now, NextLeaseUntil(now));
+            root, id, LockHolder, executionTime, now, NextLeaseUntil(now), request);
         var resetIds = plan.ResetIds.OrderBy(value => value).ToArray();
         var keys = new List<RedisKey>
         {
@@ -917,8 +924,12 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
         return acquired.ToArray();
     }
 
-    public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
+    public Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
         Guid occurrenceId, DateTime executionTime, CancellationToken cancellationToken = default)
+        => AcquireCronOccurrenceOnDemandWithRequestAsync(occurrenceId, executionTime, null, cancellationToken);
+
+    public async Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandWithRequestAsync(
+        Guid occurrenceId, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         EnsureReconciliationActivationTopology();
@@ -950,7 +961,9 @@ internal sealed partial class TickerRedisPersistenceProvider<TTimeTicker, TCronT
              (RedisValue)(int)TickerStatus.Cancelled,
              (RedisValue)(int)TickerStatus.Skipped,
              (RedisValue)RuntimeActivationEpoch,
-             RuntimeAdmissionMode]).ConfigureAwait(false);
+             RuntimeAdmissionMode,
+             (RedisValue)(request?.Function ?? string.Empty),
+             (RedisValue)(request == null ? string.Empty : Convert.ToBase64String(request.Payload.Span))]).ConfigureAwait(false);
         if (result.IsNull) return null;
 
         var occurrence = Serializer.DeserializeOrNull<CronTickerOccurrenceEntity<TCronTicker>>(

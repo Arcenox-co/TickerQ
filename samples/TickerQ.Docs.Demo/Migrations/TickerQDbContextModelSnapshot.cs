@@ -663,6 +663,78 @@ namespace TickerQ.Docs.Demo.Migrations
                     b.ToTable("TickerQNodes", "ticker");
                 });
 
+            modelBuilder.Entity("TickerQ.EntityFrameworkCore.Entities.TickerQPromiseEntity", b =>
+                {
+                    b.Property<string>("ApplicationNamespaceKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StateJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ApplicationNamespaceKey", "Id");
+
+                    b.ToTable("TickerQPromises", "ticker");
+                });
+
+            modelBuilder.Entity("TickerQ.EntityFrameworkCore.Entities.TickerQScriptEntity", b =>
+                {
+                    b.Property<string>("ApplicationNamespaceKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StateJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ApplicationNamespaceKey", "Id");
+
+                    b.HasIndex("ApplicationNamespaceKey", "Kind", "Name")
+                        .HasDatabaseName("IX_TickerQScripts_Kind_Name");
+
+                    b.ToTable("TickerQScripts", "ticker");
+                });
+
             modelBuilder.Entity("TickerQ.EntityFrameworkCore.Entities.TickerQStoreMetadata", b =>
                 {
                     b.Property<string>("ApplicationNamespaceKey")
@@ -745,6 +817,28 @@ namespace TickerQ.Docs.Demo.Migrations
                     b.HasKey("ApplicationNamespaceKey", "TickerId");
 
                     b.ToTable("TimeTickerResults", "ticker");
+                });
+
+            modelBuilder.Entity("TickerQ.EntityFrameworkCore.Entities.WorkerRunEntity", b =>
+                {
+                    b.Property<string>("ApplicationNamespaceKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(96)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StateJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ApplicationNamespaceKey", "Key");
+
+                    b.ToTable("TickerQWorkerRuns", "ticker");
                 });
 
             modelBuilder.Entity("TickerQ.Utilities.Entities.CronTickerEntity", b =>
@@ -944,6 +1038,9 @@ namespace TickerQ.Docs.Demo.Migrations
 
                     b.Property<DateTime?>("ProgressUpdatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RequestOverride")
+                        .HasColumnType("BLOB");
 
                     b.Property<int>("RetryCount")
                         .HasColumnType("INTEGER");

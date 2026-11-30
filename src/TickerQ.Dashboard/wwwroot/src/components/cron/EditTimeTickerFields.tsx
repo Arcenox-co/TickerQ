@@ -1,3 +1,5 @@
+import { functionOption } from "@/lib/function-presentation";
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -164,7 +166,7 @@ export function EditTimeTickerFields({
   const functionOptions = Array.from(new Set([
     ticker.functionName,
     ...functions.map(item => item.functionName),
-  ])).map(value => ({ value, label: value }));
+  ])).map(value => functionOption(value, functions.find(fn => fn.functionName === value)));
   const editMetadataReady = requestQuery.isSuccess && functionsQuery.isSuccess;
 
   useEffect(() => {
@@ -251,7 +253,7 @@ export function EditTimeTickerFields({
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">Edit time ticker</h2>
-          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{ticker.functionName}</p>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground"><FunctionLabel name={ticker.functionName} /></p>
         </div>
         <button
           type="button"

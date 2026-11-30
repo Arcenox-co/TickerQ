@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Npgsql;
@@ -84,6 +85,9 @@ internal static class RelationalConformanceTargets
 
     public static void Configure(DbContextOptionsBuilder builder, RelationalConformanceTarget target, string connectionString)
     {
+        // Each test owns a fresh database or Oracle user. Providers that include the schema
+        // in their model cache legitimately create a distinct service provider for each one.
+        builder.ConfigureWarnings(warnings => warnings.Log(CoreEventId.ManyServiceProvidersCreatedWarning));
         switch (target)
         {
             case RelationalConformanceTarget.PostgreSql:

@@ -83,9 +83,10 @@ public sealed class RelationalRuntimeConformanceTests
             await Task.WhenAll(singleRan.Task, childRan.Task, cronRan.Task).WaitAsync(timeout.Token);
 
             await WaitUntilAsync(host.Services, async db =>
-                await db.Set<TimeTickerEntity>().AsNoTracking().CountAsync(x => x.Status == TickerStatus.Done, timeout.Token) >= 3 &&
+                await db.Set<TimeTickerEntity>().AsNoTracking()
+                    .CountAsync(x => x.Status == TickerStatus.Done || x.Status == TickerStatus.DueDone, timeout.Token) >= 3 &&
                 await db.Set<CronTickerOccurrenceEntity<CronTickerEntity>>().AsNoTracking()
-                    .CountAsync(x => x.Status == TickerStatus.Done, timeout.Token) > 0, timeout.Token);
+                    .AnyAsync(x => x.Status == TickerStatus.Done || x.Status == TickerStatus.DueDone, timeout.Token), timeout.Token);
 
             var outcome = await timeManager.WaitForCompletionAsync(job.Result.Id, Deadline, timeout.Token);
             Assert.True(outcome!.IsSucceeded, outcome.ExceptionMessage);

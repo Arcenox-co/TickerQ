@@ -1,3 +1,4 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { Terminal } from "lucide-react";
 import { extractReason, hasCompletion, logColor, mapLogLine, type LogEntry } from "@/lib/cron/log-format";
 import { LogTailNotice } from "./LogTailNotice";
@@ -13,11 +14,14 @@ import type { TickerStatus } from "@/lib/cron/status-config";
 import { formatDuration, relativeTime } from "@/lib/cron/format";
 import { useLogTail } from "@/services/hooks";
 import { ExceptionDetails } from "./ExceptionDetails";
+import { PayloadPreview, ResultPreview } from "./PayloadPreview";
 
 export type { LogEntry } from "@/lib/cron/log-format";
 
 export interface LogsSidePanelTarget {
   id: string;
+  /** When set, the request and the published result are shown above the log tail. */
+  kind?: "time" | "cron-occurrence";
   function: string;
   status: TickerStatus;
   scheduledAt?: string | null;
@@ -63,7 +67,7 @@ export function LogsSidePanel({
             <div className="px-6 py-5 border-b border-border space-y-2">
               <SheetTitle className="text-base font-semibold flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-primary" />
-                {target.function}
+                <FunctionLabel name={target.function} />
               </SheetTitle>
               <SheetDescription className="text-[12px] text-muted-foreground">
                 Execution details and log tail.
@@ -100,6 +104,13 @@ export function LogsSidePanel({
                 </p>
               </div>
             </div>
+
+            {target.kind && (
+              <div className="px-6 pt-4 space-y-3">
+                <PayloadPreview kind={target.kind} id={target.id} />
+                <ResultPreview kind={target.kind} id={target.id} status={target.status} />
+              </div>
+            )}
 
             <div className="p-6">
               <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60 mb-2">

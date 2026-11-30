@@ -1,3 +1,4 @@
+import { functionText } from "@/lib/function-presentation";
 import { useState, type FormEvent } from "react";
 import { ChevronDown, ListFilter, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -237,7 +238,7 @@ export function RuleEditor({
                   .map((f) => (
                     <Choice
                       key={f.functionName}
-                      label={f.functionName}
+                      label={functionText(f.functionName, f)}
                       checked={include.includes(f.functionName)}
                       onChange={(checked) =>
                         selectFunction(f.functionName, checked)

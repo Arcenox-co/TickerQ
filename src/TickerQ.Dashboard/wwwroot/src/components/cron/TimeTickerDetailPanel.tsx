@@ -1,3 +1,5 @@
+import { WorkerRunHistory } from "@/components/cron/WorkerRunHistory";
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "./ExecutionStatus";
 import { isChainActive } from "@/lib/cron/chain-summary";
 import { useEffect, useRef, useState } from "react";
@@ -8,9 +10,10 @@ import { toast } from "sonner";
 import { ResizableSidePanel } from "@/components/cron/ResizableSidePanel";
 import { LogsPanel } from "@/components/cron/LogsPanel";
 import { ChainLogsPanel } from "@/components/cron/ChainLogsPanel";
-import { PayloadPreview } from "@/components/cron/PayloadPreview";
+import { PayloadPreview, ResultPreview } from "@/components/cron/PayloadPreview";
 import { EditTimeTickerFields } from "@/components/cron/EditTimeTickerFields";
-import { ConfirmDialog } from "@/components/cron/ConfirmDialog";
+import { JobRequestDialog } from "@/components/cron/JobRequestDialog";
+import type { JobRequestTarget } from "@/services/dashboard-api";
 import { SaveDefinitionDialog } from "@/components/cron/SaveDefinitionDialog";
 import { CancelTickerButton } from "@/components/cron/CancelTickerButton";
 import { ChainDeleteBehaviorControl } from "@/components/cron/ChainDeleteBehaviorControl";
@@ -209,12 +212,12 @@ export function TimeTickerDetailPanel({
       toast.error("Failed to run", { description: errMsg(err) });
     }
   }
-  async function handleRerun() {
+  async function handleRerun(target: JobRequestTarget) {
     try {
       if (isChain)
-        await retryChainM.mutateAsync(t.id);
+        await retryChainM.mutateAsync(target);
       else
-        await runM.mutateAsync(t.id);
+        await runM.mutateAsync(target);
       setConfirmRerun(false);
       toast.success(isChain ? "Chain re-run started" : "Ticker re-run started", {
         description: isChain
@@ -226,11 +229,12 @@ export function TimeTickerDetailPanel({
       toast.error("Failed to re-run", { description: errMsg(err) });
     }
   }
-  async function handleDuplicate() {
+  async function handleDuplicate(target: JobRequestTarget) {
+    const requestOverride = typeof target === "string" ? undefined : target.body;
     try {
       const res = await dupM.mutateAsync({
         id: t.id,
-        body: dupTime ? { executionTime: dupTime } : undefined,
+        body: { executionTime: dupTime || undefined, requestOverride },
       });
       toast.success(isChain ? "Chain duplicated" : "Ticker duplicated");
       setConfirmDup(false);
@@ -257,7 +261,7 @@ export function TimeTickerDetailPanel({
         {/* Header */}
         <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="font-mono text-sm font-semibold truncate">{bare}</div>
+            <div className="font-mono text-sm font-semibold truncate"><FunctionLabel name={bare} /></div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {isPending && !readOnly && (
@@ -431,7 +435,9 @@ export function TimeTickerDetailPanel({
 
         {/* Body */}
         <div className="p-4 space-y-3">
+          {t.functionName?.includes("@") && <WorkerRunHistory key={t.id} kind="time-tickers" id={t.id} />}
           <PayloadPreview kind="time" id={t.id} />
+          {!isChain && <ResultPreview kind="time" id={t.id} status={t.status} />}
           {isChain ? (
             <ChainLogsPanel rootId={t.id} />
           ) : (
@@ -448,7 +454,8 @@ export function TimeTickerDetailPanel({
       </div>
       )}
 
-      <ConfirmDialog
+      <JobRequestDialog
+        id={t.id} functionName={bare}
         open={confirmRerun}
         onOpenChange={setConfirmRerun}
         title={isChain ? "Re-run this chain?" : "Re-run this ticker?"}
@@ -456,13 +463,13 @@ export function TimeTickerDetailPanel({
           isChain ? (
             <>
               Resets and re-evaluates the whole chain from{" "}
-              <span className="font-mono font-semibold text-foreground">{bare}</span>. Existing
+              <span className="font-mono font-semibold text-foreground"><FunctionLabel name={bare} /></span>. Existing
               chain and job IDs are retained; previous statuses, results and progress on the
               affected path are replaced.
             </>
           ) : (
             <>
-              Runs <span className="font-mono font-semibold text-foreground">{bare}</span> again
+              Runs <span className="font-mono font-semibold text-foreground"><FunctionLabel name={bare} /></span> again
               using this ticker’s existing ID. Its previous status, result and progress are replaced;
               no duplicate ticker is created.
             </>
@@ -472,15 +479,17 @@ export function TimeTickerDetailPanel({
         isPending={rerunPending}
         onConfirm={handleRerun}
       />
-      <ConfirmDialog
+      <JobRequestDialog
+        action="duplicate"
+        id={t.id} functionName={bare}
         open={confirmDup}
         onOpenChange={setConfirmDup}
-        title="Duplicate ticker?"
+        title={isChain ? "Duplicate this chain?" : "Duplicate this job?"}
         description={
           <>
-            Creates an identical copy of{" "}
-            <span className="font-mono font-semibold text-foreground">{bare}</span>
-            {isChain ? " and its chain" : ""}.
+            Creates a new copy of{" "}
+            <span className="font-mono font-semibold text-foreground"><FunctionLabel name={bare} /></span>
+            {isChain ? " and all its steps" : ""}.
           </>
         }
         confirmLabel="Duplicate"
@@ -520,7 +529,7 @@ export function TimeTickerDetailPanel({
             Empty fires at submit time
           </p>
         </div>
-      </ConfirmDialog>
+      </JobRequestDialog>
       {isChain && <SaveDefinitionDialog
         open={saveTemplateOpen}
         kind="Template"

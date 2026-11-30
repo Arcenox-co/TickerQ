@@ -44,6 +44,8 @@
 
     <!-- Embed the dashboard -->
     <ItemGroup>
-        <EmbeddedResource Include="wwwroot\dist\**\*" />
+        <EmbeddedResource Include="wwwroot\dist\**\*">
+            <LogicalName>$(RootNamespace).wwwroot.dist.$([System.String]::Copy('%(RecursiveDir)').Replace('\', '.').Replace('/', '.'))%(Filename)%(Extension)</LogicalName>
+        </EmbeddedResource>
     </ItemGroup>
 </Project>

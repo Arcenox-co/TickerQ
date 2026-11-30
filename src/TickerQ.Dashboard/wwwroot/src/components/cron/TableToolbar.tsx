@@ -1,3 +1,8 @@
+import { useFunctionText } from "@/lib/function-presentation";
+import { FunctionNodePicker } from "./FunctionNodePicker";
+import { FunctionPicker } from "./FunctionPicker";
+import { functionWorker } from "@/lib/function-node-filter";
+import type { FunctionInfoDto } from "@/services/api-types";
 import type { ReactNode } from "react";
 import { Filter, Search, X as XIcon } from "lucide-react";
 import {
@@ -29,11 +34,12 @@ export function FilterChip({
   value: string;
   onRemove: () => void;
 }) {
+  const display = useFunctionText();
   return (
     <span className="inline-flex items-center gap-1 rounded-md bg-surface-1 border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground">
       <span className="text-muted-foreground/60">{label}:</span>
       <span className="text-foreground font-medium max-w-[200px] truncate">
-        {value}
+        {label === "Function" ? display(value) : value}
       </span>
       <button
         type="button"
@@ -76,7 +82,9 @@ export interface FilterPopoverProps {
   onStatusChange: (next: TickerStatus[]) => void;
   functionFilter: string;
   onFunctionChange: (next: string) => void;
-  functions: string[];
+  functions: FunctionInfoDto[];
+  nodeFilter: string | null;
+  onNodeChange: (node: string | null) => void;
   onClear: () => void;
   extra?: ReactNode;
 }
@@ -88,12 +96,16 @@ export function FilterPopover({
   functionFilter,
   onFunctionChange,
   functions,
+  nodeFilter,
+  onNodeChange,
   onClear,
   extra,
 }: FilterPopoverProps) {
   const activeCount =
-    (statusFilter.length > 0 ? 1 : 0) + (functionFilter ? 1 : 0);
+    (statusFilter.length > 0 ? 1 : 0) + (functionFilter ? 1 : 0) + (nodeFilter !== null ? 1 : 0);
 
+  const nodeFunctions = nodeFilter === null ? functions
+    : functions.filter(fn => functionWorker(fn).toLowerCase() === nodeFilter.toLowerCase());
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -109,7 +121,7 @@ export function FilterPopover({
           Filter{activeCount > 0 ? ` · ${activeCount}` : ""}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-0">
+      <PopoverContent align="start" className="w-80 max-w-[calc(100vw-1rem)] p-0">
         <div className="px-3 py-2.5 border-b border-border/50 space-y-1.5">
           <div className="text-[10px] uppercase tracking-wide text-muted-foreground/60">
             {statusLabel}
@@ -143,20 +155,24 @@ export function FilterPopover({
 
         <div className="px-3 py-2.5 border-b border-border/50 space-y-1.5">
           <div className="text-[10px] uppercase tracking-wide text-muted-foreground/60">
-            Function
+            Function node
           </div>
-          <select
+          <FunctionNodePicker value={nodeFilter} functions={functions} onChange={node => {
+            onNodeChange(node);
+            if (node !== null && functionFilter && !functions.some(fn => fn.functionName === functionFilter && functionWorker(fn).toLowerCase() === node.toLowerCase()))
+              onFunctionChange("");
+          }} />
+          <p className="text-[11px] text-muted-foreground">Chains use the root function’s node.</p>
+        </div>
+        <div className="px-3 py-2.5 border-b border-border/50 space-y-1.5">
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground/60">Function</div>
+          <FunctionPicker
             value={functionFilter}
-            onChange={(e) => onFunctionChange(e.target.value)}
-            className="h-7 w-full text-[11px] rounded-md border border-border bg-card px-2 text-muted-foreground hover:text-foreground"
-          >
-            <option value="">Any function</option>
-            {functions.map((fn) => (
-              <option key={fn} value={fn}>
-                {fn}
-              </option>
-            ))}
-          </select>
+            onChange={onFunctionChange}
+            functions={nodeFunctions}
+            emptyOptionLabel="Any function"
+            className="min-h-8"
+          />
         </div>
 
         {extra && (

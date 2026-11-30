@@ -35,6 +35,8 @@ internal sealed class EfStagingCronTickerManager<TCronTicker>(
         => inner.RunNowAsync(id, cancellationToken);
     public Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> RerunOccurrenceAsync(Guid occurrenceId, CancellationToken cancellationToken = default)
         => inner.RerunOccurrenceAsync(occurrenceId, cancellationToken);
+    public Task<TickerResult<CronTickerOccurrenceEntity<TCronTicker>>> RerunOccurrenceWithRequestAsync(Guid occurrenceId, TickerRerunRequest request, CancellationToken cancellationToken = default)
+        => inner.RerunOccurrenceWithRequestAsync(occurrenceId, request, cancellationToken);
     public Task<TickerResult<TCronTicker>> RequestCancellationAsync(Guid occurrenceId, CancellationToken cancellationToken = default)
         => inner.RequestCancellationAsync(occurrenceId, cancellationToken);
     public Task<TickerResult<TCronTicker>> SetEnabledAsync(Guid id, bool isEnabled, CancellationToken cancellationToken = default)

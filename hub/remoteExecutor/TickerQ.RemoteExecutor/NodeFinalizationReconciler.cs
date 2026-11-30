@@ -40,8 +40,9 @@ internal sealed class NodeFinalizationReconciler<TTimeTicker, TCronTicker> : Bac
     public NodeFinalizationReconciler(
         ITickerPersistenceProvider<TTimeTicker, TCronTicker> provider,
         TickerQRemoteExecutionOptions options,
-        ILogger<NodeFinalizationReconciler<TTimeTicker, TCronTicker>> logger)
-        : this(provider, options, logger, null, DefaultWorkerCount)
+        ILogger<NodeFinalizationReconciler<TTimeTicker, TCronTicker>> logger,
+        IServiceProvider? services = null)
+        : this(provider, options, logger, services?.GetService(typeof(WorkerStream.NodeGrpcTransport)) is WorkerStream.NodeGrpcTransport transport ? transport.Client : null, DefaultWorkerCount)
     {
     }
 
@@ -135,7 +136,7 @@ internal sealed class NodeFinalizationReconciler<TTimeTicker, TCronTicker> : Bac
         try
         {
             var result = await NodeCallbackExecutionDelegateFactory.TryFinalizeAsync(
-                claim.Intent, () => _options.WebHookSignature, _transportOverride, stoppingToken).ConfigureAwait(false);
+                claim.Intent, () => _options.DirectNodeWorkers?.SigningSecret(Uri.UnescapeDataString(new Uri(claim.Intent.FinalizeUri).Segments[1].TrimEnd('/'))) ?? _options.WebHookSignature, _transportOverride, stoppingToken).ConfigureAwait(false);
             if (result == NodeFinalizationAttemptResult.Completed)
             {
                 if (!await _provider.CompleteNodeFinalizationAsync(claim, stoppingToken).ConfigureAwait(false))

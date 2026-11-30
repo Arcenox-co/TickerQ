@@ -98,6 +98,12 @@ try
     var shell = await shellResponse.Content.ReadAsStringAsync();
     Check(shellResponse.IsSuccessStatusCode && shell.Contains("<div id=\"root\"></div>", StringComparison.Ordinal),
         "Native dashboard did not serve its embedded SPA shell.");
+    var script = System.Text.RegularExpressions.Regex.Match(shell, @"src=""(\./assets/[^""]+\.js)""");
+    Check(script.Success, "Dashboard HTML did not reference its JavaScript bundle.");
+    var bundleUrl = new Uri(shellResponse.RequestMessage!.RequestUri!, script.Groups[1].Value);
+    using var bundle = await client.GetAsync(bundleUrl);
+    Check(bundle.IsSuccessStatusCode && bundle.Content.Headers.ContentType?.MediaType is "text/javascript" or "application/javascript",
+        "Dashboard did not serve the JavaScript bundle referenced by its HTML.");
 
     using var negotiateResponse = await client.PostAsync(
         "/tickerq/dashboard/tickerq-notification-hub/negotiate?negotiateVersion=1",

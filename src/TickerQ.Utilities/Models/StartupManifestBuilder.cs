@@ -81,14 +81,15 @@ namespace TickerQ.Utilities.Models
 
         /// <summary>
         /// Every locally registered function with its request and result contracts. Remote SDK functions
-        /// (<c>name@node</c>) come and go at runtime and are excluded.
+        /// (<c>name@node</c>) and runtime-registered dynamic functions, such as dashboard scripts, come and go
+        /// at runtime and are excluded.
         /// </summary>
         internal StartupManifestBuilder Functions()
         {
             Section("functions");
             var descriptors = TickerFunctionProvider.Snapshot.Descriptors;
             foreach (var name in TickerFunctionProvider.TickerFunctions.Keys
-                         .Where(name => !name.Contains('@'))
+                         .Where(name => !name.Contains('@') && !TickerFunctionProvider.IsDynamicFunction(name))
                          .OrderBy(name => name, StringComparer.Ordinal))
             {
                 Text(name);

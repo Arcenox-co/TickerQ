@@ -8,15 +8,24 @@ namespace TickerQ.Utilities.Infrastructure;
 // acquisition-fenced provider methods, never a detached full-row replacement.
 internal static class TimeTickerConfigurationSnapshot
 {
-    internal static bool Matches<T>(T current, T incoming, bool compareParent = true) where T : TimeTickerEntity<T>
-        => current.Id == incoming.Id && (!compareParent || current.ParentId == incoming.ParentId) &&
+    internal static bool TryBindForUpdate<T>(T current, T incoming, bool compareParent = true) where T : TimeTickerEntity<T>
+    {
+        // Detached SDK clients know the ID they inserted. The store assigned the self-root ID.
+        // Preserve that value on write and continue checking leases, generations and parentage.
+        var rootId = incoming.ChainRootId;
+        if (rootId == null && incoming.ParentId == null && current.ParentId == null && current.ChainRootId == current.Id)
+            rootId = current.Id;
+        var matches = current.Id == incoming.Id && (!compareParent || current.ParentId == incoming.ParentId) &&
            current.Status == incoming.Status && current.LockHolder == incoming.LockHolder &&
            current.LockedAt == incoming.LockedAt && current.LeaseUntil == incoming.LeaseUntil &&
            current.AcquisitionToken == incoming.AcquisitionToken && current.ExecutedAt == incoming.ExecutedAt &&
            current.ExceptionMessage == incoming.ExceptionMessage && current.SkippedReason == incoming.SkippedReason &&
            current.ElapsedTime == incoming.ElapsedTime && current.RetryCount == incoming.RetryCount &&
-           current.ChainRootId == incoming.ChainRootId && current.ChainGeneration == incoming.ChainGeneration &&
+           current.ChainRootId == rootId && current.ChainGeneration == incoming.ChainGeneration &&
            current.StaleRestartCount == incoming.StaleRestartCount;
+        if (matches) incoming.ChainRootId = rootId;
+        return matches;
+    }
 
     internal static bool TryFlatten<T>(IEnumerable<T> roots, out Dictionary<Guid, T> rows)
         where T : TimeTickerEntity<T>

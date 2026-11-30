@@ -182,6 +182,9 @@ internal class TupleResponse<T1, T2>
 internal class FrontendConfigResponse
 {
     public bool IntegrationsEnabled { get; set; }
+
+    /// <summary>True when the TickerQ.Scripting package is registered on this host.</summary>
+    public bool ScriptsEnabled { get; set; }
     public string BasePath { get; set; }
     public string BackendDomain { get; set; }
 

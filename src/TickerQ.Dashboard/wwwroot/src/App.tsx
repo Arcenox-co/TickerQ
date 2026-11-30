@@ -10,6 +10,7 @@ import { RouteLoading } from "@/components/layout/RouteLoading";
 
 const OverviewPage = lazy(() => import("@/pages/Overview"));
 const PromisesPage = lazy(() => import("@/pages/Promises"));
+const ScriptsPage = lazy(() => import("@/pages/Scripts"));
 const ExecutionsPage = lazy(() => import("@/pages/Executions"));
 const TimeTickersPage = lazy(() => import("@/pages/TimeTickers"));
 const CronTickersPage = lazy(() => import("@/pages/CronTickers"));
@@ -51,6 +52,7 @@ export default function App() {
           <Route path="cron-tickers" element={<CronTickersPage />} />
           <Route path="schedule-policies" element={<SchedulePoliciesPage />} />
           <Route path="promises" element={<PromisesPage />} />
+          <Route path="scripts" element={<ScriptsPage />} />
           <Route path="cron-tickers/new-chain" element={<ChainBuilderPage />} />
           <Route path="cron-tickers/:id" element={<CronTickerDetailPage />} />
           <Route path="cron-tickers/:id/occurrences/:occurrenceId/flowchart" element={<CronOccurrenceChainPage />} />

@@ -1,0 +1,5 @@
+{
+  "name": "tq-text",
+  "libraryVersion": "1.0.0",
+  "description": "Text helpers: slugify, titleCase, pad, formatMoney (defines the tqText global)."
+}

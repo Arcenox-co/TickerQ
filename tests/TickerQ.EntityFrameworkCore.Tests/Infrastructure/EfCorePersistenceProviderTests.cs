@@ -10,6 +10,7 @@ using TickerQ.EntityFrameworkCore.Entities;
 using TickerQ.EntityFrameworkCore.Infrastructure;
 using TickerQ.Utilities;
 using TickerQ.Utilities.Cluster;
+using TickerQ.Utilities.DashboardDtos;
 using TickerQ.Utilities.Entities;
 using TickerQ.Utilities.Enums;
 using TickerQ.Utilities.Infrastructure;
@@ -45,6 +46,8 @@ public class TestTickerQDbContext : DbContext
         modelBuilder.ApplyConfiguration(new TickerQDefinitionConfigurations("ticker"));
         modelBuilder.ApplyConfiguration(new SchedulePolicyConfigurations("ticker"));
         modelBuilder.ApplyConfiguration(new TickerQPromiseConfigurations("ticker"));
+        modelBuilder.ApplyConfiguration(new TickerQScriptConfigurations("ticker"));
+        modelBuilder.ApplyConfiguration(new WorkerRunConfiguration("ticker"));
         // Manual mapping must apply the provider conventions too (a no-op except on Oracle).
         TickerProviderModelConventions.Apply(modelBuilder, Database.ProviderName);
         base.OnModelCreating(modelBuilder);
@@ -242,6 +245,87 @@ public class EfCorePersistenceProviderTests : IAsyncLifetime
         var expressions = await _provider.GetAllCronTickerExpressions();
 
         Assert.Equal(active.Id, Assert.Single(expressions).Id);
+    }
+
+    [Fact]
+    public async Task Dashboard_node_filter_composes_with_status_search_and_paging_across_job_lists()
+    {
+        var local = CreateTimeTicker(function: "Report", status: TickerStatus.Done);
+        var remote = CreateTimeTicker(function: "Report@worker", status: TickerStatus.Done);
+        var sibling = CreateTimeTicker(function: "Report@worker-2", status: TickerStatus.Done);
+        var child = CreateChainChild(TickerStatus.Done, "Report@worker");
+        child.ParentId = local.Id;
+        foreach (var row in new[] { local, remote, sibling, child }) row.ExecutedAt = _fixedNow;
+        await SeedTimeTickers(local, remote, sibling, child);
+
+        var first = CreateCronTicker(function: "A.Report@worker");
+        var second = CreateCronTicker(function: "B.Report@worker");
+        var other = CreateCronTicker(function: "Report@worker-2");
+        await SeedCronTickers(first, second, other);
+        var oldRun = CreateCronOccurrence(first.Id, executionTime: _fixedNow.AddHours(-1), status: TickerStatus.Done);
+        oldRun.ExecutedAt = _fixedNow.AddHours(-1);
+        var failed = CreateCronOccurrence(first.Id, status: TickerStatus.Failed);
+        var done = CreateCronOccurrence(second.Id, status: TickerStatus.Done);
+        var siblingRun = CreateCronOccurrence(other.Id, status: TickerStatus.Done);
+        foreach (var run in new[] { failed, done, siblingRun }) run.ExecutedAt = _fixedNow;
+        _seedContext.AddRange(oldRun, failed, done, siblingRun);
+        await _seedContext.SaveChangesAsync();
+        var dashboard = new TickerDashboardDataService<TimeTickerEntity, CronTickerEntity>(_provider);
+
+        var times = await dashboard.GetTimeTickersFlatAsync(new TimeTickerQueryFilter
+            { WorkerName = "WORKER", Search = "Report", Statuses = [TickerStatus.Done], PageSize = 1 });
+        Assert.Equal(1, times.TotalCount);
+        Assert.Equal(remote.Id, Assert.Single(times.Items).Id);
+        var scheduler = await dashboard.GetTimeTickersFlatAsync(new TimeTickerQueryFilter { WorkerName = "" });
+        Assert.Equal(local.Id, Assert.Single(scheduler.Items).Id);
+        Assert.Equal(3, (await dashboard.GetTimeTickersFlatAsync(new TimeTickerQueryFilter())).TotalCount);
+
+        var cron = await dashboard.GetCronTickersFlatAsync(new CronTickerQueryFilter
+            { WorkerName = "worker", LastRunStatuses = [TickerStatus.Done], PageSize = 1, SortBy = "functionname" });
+        Assert.Equal(1, cron.TotalCount);
+        Assert.Equal(second.Id, Assert.Single(cron.Items).Id);
+
+        var filter = new ExecutionQueryFilter { WorkerName = "worker", Statuses = [TickerStatus.Done], Search = "Report" };
+        var runs = await dashboard.GetExecutionsFlatAsync(filter);
+        Assert.Equal(3, runs.TotalCount);
+        Assert.Equal(new[] { remote.Id, oldRun.Id, done.Id }.Order(), runs.Items.Select(x => x.Id).Order());
+        filter.PageSize = 1;
+        filter.PageNumber = 2;
+        var next = await dashboard.GetExecutionsFlatAsync(filter);
+        Assert.Single(next.Items);
+        Assert.Equal(3, next.TotalCount);
+        filter.WorkerName = "missing";
+        Assert.Equal(0, (await dashboard.GetExecutionsFlatAsync(filter)).TotalCount);
+    }
+
+    [Theory]
+    [InlineData("Billing.Report")]
+    [InlineData("Billing.Report@east")]
+    public async Task Dashboard_function_picker_filters_the_exact_registration_on_all_job_lists(string selected)
+    {
+        string[] keys = ["Billing.Report", "Billing.Report@east", "Billing.Report@east-2", "LateBilling.Report@east"];
+        foreach (var key in keys)
+        {
+            var ticker = CreateTimeTicker(function: key, status: TickerStatus.Done);
+            ticker.ExecutedAt = _fixedNow;
+            var cron = CreateCronTicker(function: key);
+            var run = CreateCronOccurrence(cron.Id, status: TickerStatus.Done);
+            run.ExecutedAt = _fixedNow;
+            _seedContext.AddRange(ticker, cron, run);
+        }
+        await _seedContext.SaveChangesAsync();
+        var dashboard = new TickerDashboardDataService<TimeTickerEntity, CronTickerEntity>(_provider);
+
+        var times = await dashboard.GetTimeTickersFlatAsync(new TimeTickerQueryFilter { FunctionKey = selected });
+        var schedules = await dashboard.GetCronTickersFlatAsync(new CronTickerQueryFilter { FunctionKey = selected });
+        var runs = await dashboard.GetExecutionsFlatAsync(new ExecutionQueryFilter { FunctionKey = selected });
+        Assert.Equal(selected, Assert.Single(times.Items).FunctionName);
+        Assert.Equal(selected, Assert.Single(schedules.Items).FunctionName);
+        Assert.Equal(2, runs.TotalCount);
+        Assert.All(runs.Items, item => Assert.Equal(selected, item.FunctionName));
+
+        var partial = await dashboard.GetTimeTickersFlatAsync(new TimeTickerQueryFilter { FunctionName = "Billing.Report" });
+        Assert.Equal(keys.Length, partial.TotalCount);
     }
 
     private TestTickerQDbContext CreateVerifyContext() => new(_options);

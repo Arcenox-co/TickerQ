@@ -24,8 +24,11 @@ internal sealed class TickerExecutionScope
     public TickerType TickerType { get; }
     public string FunctionName { get; }
 
-    private TickerExecutionScope(Guid tickerId, TickerType tickerType, string functionName)
+    public string DispatchId { get; }
+
+    private TickerExecutionScope(Guid tickerId, TickerType tickerType, string functionName, string dispatchId)
     {
+        DispatchId = dispatchId;
         TickerId = tickerId;
         TickerType = tickerType;
         FunctionName = functionName;
@@ -35,10 +38,10 @@ internal sealed class TickerExecutionScope
     /// Push a new scope onto the async flow. Returns a disposable that restores
     /// the previous scope on dispose — safe to nest if needed.
     /// </summary>
-    public static IDisposable Push(Guid tickerId, TickerType tickerType, string functionName)
+    public static IDisposable Push(Guid tickerId, TickerType tickerType, string functionName, string dispatchId = "")
     {
         var prev = _current.Value;
-        _current.Value = new TickerExecutionScope(tickerId, tickerType, functionName);
+        _current.Value = new TickerExecutionScope(tickerId, tickerType, functionName, dispatchId);
         return new Pop(prev);
     }
 
@@ -71,7 +74,7 @@ internal sealed class TickerExecutionLogQueue
             new BoundedChannelOptions(Capacity)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
-                SingleReader = true,
+                SingleReader = false,
                 SingleWriter = false
             }, _ => Interlocked.Increment(ref _dropped));
     }
@@ -175,6 +178,7 @@ internal sealed class TickerExecutionLogger : ILogger
         _queue.TryEnqueue(new LogLine
         {
             TickerId = scope.TickerId.ToString(),
+            DispatchId = scope.DispatchId,
             TickerType = (int)scope.TickerType,
             UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Level = (int)logLevel,

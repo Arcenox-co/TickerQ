@@ -129,6 +129,81 @@ public abstract class DashboardApiContract(IDashboardApiServer server)
     }
 
     [DashboardApiFact]
+    public async Task RerunRequest_UsesTheSameJob_AndRejectsInvalidEditsBeforeChangingItsResult()
+    {
+        var function = Unique("rerun-request");
+        await using var node = await StartAsync(s => s.MapTicker<Order>(function, (context, _) =>
+        {
+            context.SetResult(context.Request.Name);
+            return Task.CompletedTask;
+        }));
+        var original = new Order("original", 1);
+        var replacement = new Order("edited", 2);
+        var id = await node.AddTimeTickerAsync(new { function, executionTime = DateTime.UtcNow, request = Request(original) });
+        await node.WaitForStatusAsync(id, Succeeded);
+
+        var path = $"{D}/time-tickers/{id}";
+        await node.SendAsync(HttpMethod.Post, $"{path}/run",
+            new { function, request = Convert.ToBase64String("["u8.ToArray()) }, HttpStatusCode.BadRequest);
+        Assert.Equal(original, Decode<Order>((await node.GetAsync($"{path}/request")).GetProperty("payload")));
+        Assert.Equal("original", Decode<string>((await node.GetAsync($"{path}/result")).GetProperty("payload")));
+
+        await node.SendAsync(HttpMethod.Post, $"{path}/run", new { function, request = Request(replacement) },
+            HttpStatusCode.NoContent, streamed: true);
+        await node.WaitForStatusAsync(id, Succeeded);
+        Assert.Equal(replacement, Decode<Order>((await node.GetAsync($"{path}/request")).GetProperty("payload")));
+        Assert.Equal("edited", Decode<string>((await node.GetAsync($"{path}/result")).GetProperty("payload")));
+        await node.SendAsync(HttpMethod.Post, $"{path}/run", null, HttpStatusCode.NoContent);
+        await node.WaitForStatusAsync(id, Succeeded);
+        Assert.Equal("edited", Decode<string>((await node.GetAsync($"{path}/result")).GetProperty("payload")));
+        Assert.Equal(id, Single(await node.PostAsync($"{D}/time-tickers/query", new { functionName = function })));
+    }
+
+    [DashboardApiFact]
+    public async Task DuplicateWithEditedRequest_ChangesOnlyTheNewRoot()
+    {
+        var function = Unique("duplicate-order");
+        var childFunction = Unique("duplicate-child");
+        await using var node = await StartAsync(s =>
+        {
+            s.MapTicker<Order>(function, (_, _) => Task.CompletedTask);
+            s.MapTicker<Order>(childFunction, (_, _) => Task.CompletedTask);
+        });
+        var later = DateTime.UtcNow.AddHours(1);
+        var source = new Order("source", 1);
+        var child = new Order("child", 2);
+        var replacement = new Order("copy", 3);
+        var rootId = Guid.Parse((await node.PostAsync($"{D}/time-tickers/chain", new
+        {
+            executionTime = later,
+            root = new { function, request = Request(source), children = new[] { new { function = childFunction, request = Request(child) } } },
+        })).GetProperty("rootId").GetString()!);
+        var duplicate = $"{D}/time-tickers/{rootId}/duplicate";
+
+        foreach (var invalid in new[]
+        {
+            new { function, request = "not JSON" },
+            new { function, request = "42" },
+            new { function = childFunction, request = Request(replacement) },
+        })
+            await node.SendAsync(HttpMethod.Post, duplicate, new { requestOverride = invalid }, HttpStatusCode.BadRequest);
+        Assert.Equal(rootId, Single(await node.PostAsync($"{D}/time-tickers/query", new { functionName = function })));
+
+        var copyId = Guid.Parse((await node.SendAsync(HttpMethod.Post, duplicate, new
+        {
+            executionTime = later, requestOverride = new { function, request = Request(replacement) },
+        }, HttpStatusCode.OK, streamed: true)).GetProperty("id").GetString()!);
+        Assert.NotEqual(rootId, copyId);
+
+        async Task<Order> ReadRequest(Guid id) =>
+            Decode<Order>((await node.GetAsync($"{D}/time-tickers/{id}/request")).GetProperty("payload"));
+        Assert.Equal(source, await ReadRequest(rootId));
+        Assert.Equal(replacement, await ReadRequest(copyId));
+        var children = (await node.GetAsync($"{D}/time-tickers/{copyId}/children")).EnumerateArray().ToArray();
+        Assert.Equal(child, await ReadRequest(Assert.Single(children).GetProperty("id").GetGuid()));
+    }
+
+    [DashboardApiFact]
     public async Task PendingJob_CanBeEditedDuplicatedRunCancelledAndDeleted()
     {
         var function = Unique("pending");
@@ -463,6 +538,18 @@ public abstract class DashboardApiContract(IDashboardApiServer server)
             var status = (await node.GetAsync($"{D}/cron-occurrences/{occurrence}")).GetProperty("status").GetString();
             return Succeeded.Contains(status);
         }, "the rerun occurrence to finish");
+
+        var replacement = new Order("one occurrence", 3);
+        await node.SendAsync(HttpMethod.Post, $"{D}/cron-occurrences/{occurrence}/run",
+            new { function, request = Request(replacement) }, HttpStatusCode.NoContent);
+        await WaitUntilAsync(async () =>
+        {
+            var detail = await node.GetAsync($"{D}/cron-occurrences/{occurrence}");
+            return Succeeded.Contains(detail.GetProperty("status").GetString());
+        }, "the edited occurrence to finish");
+        Assert.Equal(replacement, received.Last());
+        Assert.Equal(replacement, Decode<Order>((await node.GetAsync($"{D}/cron-occurrences/{occurrence}/request")).GetProperty("payload")));
+        Assert.Equal(order, Decode<Order>((await node.GetAsync($"{D}/cron-tickers/{id}/request")).GetProperty("payload")));
 
         await node.SendAsync(HttpMethod.Delete, $"{D}/cron-occurrences/{occurrence}", null, HttpStatusCode.NoContent);
         await node.SendAsync(HttpMethod.Get, $"{D}/cron-occurrences/{occurrence}", null, HttpStatusCode.NotFound);
@@ -1095,6 +1182,95 @@ public abstract class DashboardApiContract(IDashboardApiServer server)
         => promise.GetProperty("findings").EnumerateArray().Single(f => f.GetProperty("key").GetString() == key);
 
     private static Guid FindingId(JsonElement finding) => finding.GetProperty("id").GetGuid();
+
+    [DashboardApiFact]
+    public async Task Script_IsWrittenValidatedTestedPublishedScheduledAndDeletedThroughTheApi()
+    {
+        await using var node = await StartAsync(_ => { },
+            tickerq: t => TickerQ.Scripting.DependencyInjection.ScriptingServiceExtensions.AddScripting(t,
+                s => s.SyncInterval = TimeSpan.FromSeconds(1)),
+            // Requests marked ?viewer may read scripts but not change them.
+            dashboard: d => d.AllowScriptManagement(c => !c.Request.Query.ContainsKey("viewer")));
+
+        var list = await node.GetAsync($"{D}/scripts");
+        Assert.True(list.GetProperty("available").GetBoolean());
+        Assert.True(list.GetProperty("canManage").GetBoolean());
+        Assert.False((await node.GetAsync($"{D}/scripts?viewer")).GetProperty("canManage").GetBoolean());
+        var prefix = list.GetProperty("capabilities").GetProperty("functionNamePrefix").GetString();
+        Assert.Contains("interface TickerQScriptContext", list.GetProperty("capabilities").GetProperty("typings").GetString());
+
+        var name = prefix + "Api" + Guid.NewGuid().ToString("N")[..8];
+        var schema = "{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"integer\"}},\"required\":[\"value\"]}";
+        var draft = new
+        {
+            source = "function run(ctx) { ctx.log.info('doubling'); ctx.setResult({ doubled: ctx.request.value * 2 }); }",
+            description = "Doubles a value",
+            requestSchemaJson = schema,
+            requestRequired = true,
+            libraries = Array.Empty<string>(),
+            maxConcurrency = 0,
+        };
+        var created = await node.SendAsync(HttpMethod.Post, $"{D}/scripts", new { name, draft }, HttpStatusCode.Created);
+        var id = created.GetProperty("summary").GetProperty("id").GetString();
+        var version = created.GetProperty("summary").GetProperty("version").GetInt64();
+        Assert.False(created.GetProperty("summary").GetProperty("isPublished").GetBoolean());
+        Assert.True(created.GetProperty("draftValidation").GetProperty("isValid").GetBoolean());
+        Assert.DoesNotContain(name, Names(await node.GetAsync($"{D}/functions"), "functionName"));
+
+        // A viewer cannot change anything, and validation reports a broken draft with its position.
+        await node.SendAsync(HttpMethod.Post, $"{D}/scripts/{id}/publish?viewer", new { expectedVersion = version }, HttpStatusCode.Forbidden);
+        var invalid = await node.PostAsync($"{D}/scripts/validate", new { source = "function run(ctx) {\n  const x = ;\n}", libraries = Array.Empty<string>() });
+        Assert.False(invalid.GetProperty("isValid").GetBoolean());
+        Assert.Equal(2, invalid.GetProperty("diagnostics")[0].GetProperty("line").GetInt32());
+
+        // The draft runs as a test, with a request, before it is published.
+        var test = await node.PostAsync($"{D}/scripts/{id}/test-run", new
+        {
+            draft, request = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"value\":4}")), timeoutSeconds = 10,
+        });
+        Assert.True(test.GetProperty("success").GetBoolean(), test.ToString());
+        Assert.Equal("{\"doubled\":8}", test.GetProperty("resultJson").GetString());
+        var logs = await node.GetAsync($"{D}/log-tail/{test.GetProperty("executionId").GetString()}");
+        var messages = logs.GetProperty("lines").EnumerateArray().Select(l => l.GetProperty("message").GetString()).ToList();
+        Assert.Contains("doubling", messages);
+        // Every function's published result ends its log, scripts included.
+        Assert.Contains("Result: {\"doubled\":8}", messages);
+
+        var published = await node.PostAsync($"{D}/scripts/{id}/publish", new { expectedVersion = version });
+        version = published.GetProperty("summary").GetProperty("version").GetInt64();
+        Assert.Equal(1, published.GetProperty("summary").GetProperty("publishedVersion").GetInt32());
+        var function = (await node.GetAsync($"{D}/functions")).EnumerateArray()
+            .Single(f => f.GetProperty("functionName").GetString() == name);
+        Assert.Equal("script", function.GetProperty("source").GetString());
+        Assert.True(function.GetProperty("requestContract").GetProperty("required").GetBoolean());
+
+        // Published, it is scheduled like any function and its payload is checked against the schema.
+        var job = await node.AddTimeTickerAsync(new { function = name, executionTime = DateTime.UtcNow, request = "{\"value\":21}" });
+        await node.WaitForStatusAsync(job, Succeeded);
+        await node.SendAsync(HttpMethod.Post, $"{D}/time-tickers",
+            new { function = name, executionTime = DateTime.UtcNow, request = "{\"value\":\"x\"}" }, HttpStatusCode.BadRequest);
+
+        // Changes carry the version they were read at.
+        await node.SendAsync(HttpMethod.Put, $"{D}/scripts/{id}/enabled", new { enabled = false, expectedVersion = version - 1 }, HttpStatusCode.Conflict);
+        var disabled = await node.SendAsync(HttpMethod.Put, $"{D}/scripts/{id}/enabled", new { enabled = false, expectedVersion = version }, HttpStatusCode.OK);
+        version = disabled.GetProperty("summary").GetProperty("version").GetInt64();
+        var refused = await node.AddTimeTickerAsync(new { function = name, executionTime = DateTime.UtcNow, request = "{\"value\":1}" });
+        await node.WaitForStatusAsync(refused, "Failed");
+        Assert.Contains("disabled", (await node.GetAsync($"{D}/time-tickers/{refused}")).GetProperty("exceptionMessage").GetString());
+
+        // Libraries are validated, listed with their globals, and removed.
+        var libraryName = "apilib" + Guid.NewGuid().ToString("N")[..6];
+        var library = await node.SendAsync(HttpMethod.Post, $"{D}/scripts/libraries",
+            new { name = libraryName, libraryVersion = "1.0", description = "", source = "globalThis." + libraryName + " = 1;" }, HttpStatusCode.Created);
+        Assert.Equal(libraryName, library.GetProperty("summary").GetProperty("globals")[0].GetString());
+        var libraryId = library.GetProperty("summary").GetProperty("id").GetString();
+        Assert.Contains(libraryName, Names((await node.GetAsync($"{D}/scripts/libraries")).GetProperty("libraries"), "name"));
+        await node.SendAsync(HttpMethod.Delete, $"{D}/scripts/libraries/{libraryId}", null, HttpStatusCode.NoContent);
+
+        await node.SendAsync(HttpMethod.Delete, $"{D}/scripts/{id}", null, HttpStatusCode.NoContent);
+        await node.SendAsync(HttpMethod.Get, $"{D}/scripts/{id}", null, HttpStatusCode.NotFound);
+        Assert.DoesNotContain(name, Names(await node.GetAsync($"{D}/functions"), "functionName"));
+    }
 
     // A job that starts after its due time finishes as DueDone, which is still a success.
     private static readonly string[] Succeeded = ["Done", "DueDone"];

@@ -1,5 +1,7 @@
 #nullable enable annotations
 
+using System.Text.Json;
+using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
 using TickerQ.SDK.Hub;
@@ -145,6 +147,32 @@ internal sealed class TickerQFunctionSyncService
         }));
 
         return function;
+    }
+
+    internal static ByteString BuildDirectManifest(string nodeName, Guid nodeEpoch, IEnumerable<TickerFunctionDescriptor> descriptors)
+    {
+        var functions = descriptors.Select(descriptor =>
+        {
+            var function = BuildFunctionDescriptor(descriptor);
+            var result = descriptor.Result;
+            return new
+            {
+                functionName = function.FunctionName,
+                taskPriority = (int)function.TaskPriority,
+                contractVersion = function.ContractVersion,
+                expression = function.Expression,
+                requestType = function.RequestType,
+                requestExampleJson = function.RequestExampleJson,
+                requestContract = function.RequestContract == null ? (JsonElement?)null
+                    : JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(function.RequestContract)),
+                resultContract = result == null ? null : new
+                {
+                    typeName = result.TypeName, mediaType = result.MediaType, schemaDialect = result.SchemaDialect,
+                    schemaJson = result.Schema?.GetRawText(), fingerprint = result.Fingerprint
+                }
+            };
+        });
+        return ByteString.CopyFrom(JsonSerializer.SerializeToUtf8Bytes(new { nodeName, nodeEpoch, functions }));
     }
 
     private GrpcChannel GetChannel()

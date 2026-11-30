@@ -64,6 +64,12 @@ namespace TickerQ.Dashboard.Hubs
         public Task PromisesChangedAsync()
             => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("PromisesChanged"));
 
+        public Task FunctionsChangedAsync()
+            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("FunctionsChanged"));
+
+        public Task ScriptsChangedAsync()
+            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("ScriptsChanged"));
+
         public Task AddCronOccurrenceAsync(Guid groupId, Guid occurrenceId)
             => SendSafelyAsync(() => _hubContext.Clients.Group(groupId.ToString("D"))
                 .SendAsync("AddCronOccurrenceNotification", occurrenceId));

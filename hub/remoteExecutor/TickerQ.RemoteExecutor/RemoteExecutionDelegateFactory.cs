@@ -43,7 +43,7 @@ internal static class RemoteExecutionDelegateFactory
     private static readonly TimeSpan TransportMaxWindow = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan TransportRetryDelay = TimeSpan.FromSeconds(20);
 
-    public static TickerFunctionDelegate Create(string nodeName)
+    public static TickerFunctionDelegate Create(string nodeName, Guid? directEpoch = null, string runtime = "dotnet")
     {
         if (string.IsNullOrWhiteSpace(nodeName))
             throw new ArgumentException("Node name is required.", nameof(nodeName));
@@ -64,6 +64,12 @@ internal static class RemoteExecutionDelegateFactory
             for (var attempt = 1; attempt <= TransportMaxAttempts; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (directEpoch.HasValue)
+                {
+                    conn = serviceProvider.GetRequiredService<NodeGrpcTransport>().Find(nodeName, directEpoch.Value)
+                        ?? throw new SdkOfflineSkipException($"Worker '{nodeName}' is offline.");
+                    break;
+                }
                 conn = registry.PickForNode(Guid.Empty, nodeName);
                 if (conn != null) break;
 
@@ -124,16 +130,22 @@ internal static class RemoteExecutionDelegateFactory
                 });
             }
 
-            var payload = await loader.LoadPayloadAsync(context.Id, context.Type, ct).ConfigureAwait(false);
+            var payload = context.RequestPayload ?? await loader.LoadPayloadAsync(context.Id, context.Type, ct).ConfigureAwait(false);
 
             var execute = CreateExecuteFunction(context, payload);
 
+            var dispatchId = Guid.NewGuid();
+            execute.RequestId = dispatchId.ToString("N");
+            using var capture = directEpoch.HasValue
+                ? serviceProvider.GetService<NodeWorkerExecutionLogs>()?.Track(dispatchId, directEpoch.Value, runtime, context)
+                : null;
             var dispatchStart = DateTimeOffset.UtcNow;
             ExecutionResult result;
             try
             {
-                result = await conn.ExecuteFunctionAsync(execute, DispatchTimeout, ct).ConfigureAwait(false);
+                result = await conn.ExecuteFunctionAsync(execute, directEpoch.HasValue ? Timeout.InfiniteTimeSpan : DispatchTimeout, ct, confirmCancellation: directEpoch.HasValue).ConfigureAwait(false);
             }
+            catch (WorkerOutcomeUnknownException) { throw; }
             catch (Exception waitEx) when (ct.IsCancellationRequested)
             {
                 // The dashboard's Cancel signalled the scheduler-local CTS, which
@@ -142,6 +154,10 @@ internal static class RemoteExecutionDelegateFactory
                 // task handler cancellation-shaped rather than a generic failure.
                 _ = waitEx;
                 throw new TaskCanceledException("Cancelled by dashboard");
+            }
+            catch (Exception ex) when (directEpoch.HasValue)
+            {
+                throw new WorkerOutcomeUnknownException("The worker connection closed before Core received its execution result.", ex);
             }
             var dispatchMs = (long)(DateTimeOffset.UtcNow - dispatchStart).TotalMilliseconds;
 
@@ -192,6 +208,7 @@ internal static class RemoteExecutionDelegateFactory
             FunctionName = context.FunctionName ?? string.Empty,
             Type = (int)context.Type,
             RetryCount = context.RetryCount,
+            RunId = context.RunId.ToString(),
             IsDue = context.IsDue,
             ScheduledFor = Timestamp.FromDateTime(
                 DateTime.SpecifyKind(context.ScheduledFor, DateTimeKind.Utc)),

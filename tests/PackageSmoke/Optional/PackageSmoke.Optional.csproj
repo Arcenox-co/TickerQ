@@ -16,6 +16,7 @@
     <PackageReference Include="TickerQ.MongoDB" Version="[$(SmokeVersion)]" />
     <PackageReference Include="TickerQ.Caching.StackExchangeRedis" Version="[$(SmokeVersion)]" />
     <PackageReference Include="TickerQ.Integrations" Version="[$(SmokeVersion)]" />
+    <PackageReference Include="TickerQ.Scripting" Version="[$(SmokeVersion)]" />
     <PackageReference Include="TickerQ.Instrumentation.OpenTelemetry" Version="[$(SmokeVersion)]" />
   </ItemGroup>
 </Project>

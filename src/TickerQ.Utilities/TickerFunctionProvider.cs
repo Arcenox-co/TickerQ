@@ -94,6 +94,21 @@ namespace TickerQ.Utilities
         }
 
         /// <summary>
+        /// Optional classifier for functions that are registered at runtime from stored definitions, such as
+        /// dashboard-authored scripts. Set by the package that owns them. Such functions come and go without a
+        /// deployment, so they are left out of the startup manifest and reported with their origin on the dashboard.
+        /// </summary>
+        public static Func<string, bool> DynamicFunctionClassifier { get; set; }
+
+        /// <summary>Whether <paramref name="functionName"/> is a runtime-registered dynamic function; see <see cref="DynamicFunctionClassifier"/>.</summary>
+        public static bool IsDynamicFunction(string functionName)
+        {
+            if (string.IsNullOrWhiteSpace(functionName)) return false;
+            var classifier = DynamicFunctionClassifier;
+            return classifier != null && classifier(functionName);
+        }
+
+        /// <summary>
         /// Registers a Type → function name mapping for type-safe manager lookups.
         /// Called by MapTicker&lt;T&gt;() at registration time.
         /// </summary>

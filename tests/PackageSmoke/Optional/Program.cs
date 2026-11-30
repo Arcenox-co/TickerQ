@@ -7,7 +7,9 @@ using TickerQ.DependencyInjection;
 using TickerQ.EntityFrameworkCore.DbContextFactory;
 using TickerQ.Instrumentation.OpenTelemetry;
 using TickerQ.Integrations.DependencyInjection;
+using TickerQ.Scripting.DependencyInjection;
 using TickerQ.Utilities;
+using TickerQ.Utilities.Scripting;
 using TickerQ.Utilities.Entities;
 using TickerQ.Utilities.Integrations;
 using TickerQ.Utilities.Interfaces;
@@ -21,10 +23,13 @@ builder.Services.AddTickerQ(options =>
     Configure(options);
     options.AddDashboard(dashboard => dashboard.AllowAnonymousDashboard().SetReadOnly());
     options.AddIntegrations();
+    options.AddScripting();
     options.AddOpenTelemetryInstrumentation();
 });
 using (var host = builder.Build())
 {
+    var scripts = host.Services.GetRequiredService<ITickerScriptService>();
+    Check(scripts.Capabilities.FunctionNamePrefix == "Scripts.", "Installed scripting did not resolve its service.");
     var admin = host.Services.GetRequiredService<ITickerIntegrationAdminService>();
     var snapshot = await admin.GetAsync();
     Check(snapshot.Available && snapshot.Providers.Count > 0, "Installed integrations did not resolve their providers.");

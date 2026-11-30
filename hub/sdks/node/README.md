@@ -1,6 +1,6 @@
 # @tickerq/sdk
 
-Node.js SDK for [TickerQ](https://tickerq.net) — connect your Node.js application to TickerQ Hub for distributed job scheduling.
+Node.js SDK for [TickerQ](https://tickerq.net) — connect your Node.js application directly to TickerQ Core over gRPC, or use TickerQ Hub for distributed job scheduling.
 
 ## Installation
 
@@ -10,7 +10,34 @@ npm install @tickerq/sdk
 
 **Requirements:** Node.js >= 18
 
-## Quick Start
+## Direct Core connection (gRPC)
+
+Configure `AddNodeWorkers` in your Core application, then connect the SDK to its HTTP/2 origin:
+
+```ts
+import { TickerQSdk } from '@tickerq/sdk';
+
+const sdk = new TickerQSdk(options => options
+    .connectToCore('https://your-tickerq-host:5341')
+    .setApiKey(process.env.TICKERQ_NODE_KEY!)
+    .setNodeName('orders'));
+
+sdk.registerFunction('SendEmail', async (context, signal) => {
+    console.log(`Executing ${context.id}`);
+});
+await sdk.start();
+```
+
+Schedule `SendEmail@orders` from the existing Core dashboard. Registration, execution,
+cancellation, outcomes, and SDK job operations travel over one outbound gRPC connection.
+No Express listener or separate Hub deployment is required. Call `sdk.stop()` during shutdown;
+create a new SDK instance to start again after stopping.
+
+See the [Core setup and runnable sample](../../../docs/node-grpc-workers.md) for credentials,
+persistence requirements, TLS, and current deployment limits. Direct mode does not automatically
+create cron schedules from function declarations; create schedules in the dashboard or API.
+
+## Hub quick start
 
 ```ts
 import express from 'express';
@@ -274,9 +301,19 @@ const sdk = new TickerQSdk((opts) => opts
 );
 ```
 
-## Zero Dependencies
+## Runtime dependencies
 
-The SDK has **no runtime dependencies**. It uses only Node.js built-in modules (`node:http`, `node:https`, `node:crypto`). Express is an optional peer dependency for the `expressHandlers()` convenience method.
+The direct worker connection uses `@grpc/grpc-js` and `@grpc/proto-loader`. Express is an optional peer dependency for `expressHandlers()`.
+
+## Publishing the SDK
+
+In GitHub Actions, run **Publish Node.js SDK → Run workflow** on the release commit to test the SDK and download the verified npm tarball from the run’s **Artifacts** section. A manual run builds the package for review.
+
+For the first public version, a maintainer with publish access to the `@tickerq` npm scope can extract that artifact, sign in with `npm login`, and run `npm publish ./tickerq-sdk-1.0.0.tgz --access public` from the extracted directory.
+
+For subsequent versions, configure a GitHub Actions trusted publisher in the npm package settings. Use owner `Arcenox-co`, repository `TickerQ`, workflow filename `publish-node-sdk.yml`, and environment `npm`. Allow direct publishing. [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+
+Update the version in the SDK’s `package.json` and lockfile, commit it, and push a matching tag such as `node-sdk-v1.0.1`. The workflow publishes the verified tarball with the `latest` dist-tag for stable versions or `next` for prereleases.
 
 ## License
 

@@ -1,7 +1,7 @@
 {
   "name": "@tickerq/sdk",
   "version": "1.0.0",
-  "description": "TickerQ Node.js SDK — Connect your Node.js application to TickerQ Hub for distributed job scheduling.",
+  "description": "TickerQ Node.js SDK \u2014 Connect your Node.js application to TickerQ Hub for distributed job scheduling.",
   "main": "dist/index.js",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc -p tsconfig.type-tests.json",
-    "test": "npm run build && npm run typecheck && node test/canonicalContract.test.mjs && node test/registerFunctionPolicy.test.mjs && node test/parentContext.test.mjs && node test/resultPropagation.test.mjs && node test/schedulerCompatibility.test.mjs && node test/callbackExecution.test.mjs && node test/protocolExecution.test.mjs && node test/sdkStop.test.mjs",
+    "test": "npm run build && npm run typecheck && node test/canonicalContract.test.mjs && node test/registerFunctionPolicy.test.mjs && node test/parentContext.test.mjs && node test/resultPropagation.test.mjs && node test/schedulerCompatibility.test.mjs && node test/callbackExecution.test.mjs && node test/protocolExecution.test.mjs && node test/sdkStop.test.mjs && node test/grpcWorker.test.mjs",
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
     "verify:public-terms": "python3 ../../../scripts/validate-public-terms.py --agreement ../../../LICENSE.md --expected-version public-master-v1.0 --expected-pdf-sha256-file ../../../licenses/public-master-v1.0.sha256",
@@ -46,6 +46,7 @@
   },
   "files": [
     "dist",
+    "protos",
     "LICENSE.md",
     "THIRD-PARTY-NOTICES.md",
     "README.md"
@@ -62,5 +63,9 @@
     "@types/express": "^4.17.21",
     "@types/node": "^20.11.0",
     "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@grpc/proto-loader": "0.8.1"
   }
 }

@@ -47,6 +47,7 @@ internal static class WorkerResultEnvelopeMapper
         var result = new ExecutionResult
         {
             RequestId = requestId ?? string.Empty,
+            RetryCount = outcome.RetryCount,
             Success = success,
             Cancelled = cancelled || outcome.Cancelled,
             Error = success ? string.Empty : outcome.Error ?? (cancelled || outcome.Cancelled

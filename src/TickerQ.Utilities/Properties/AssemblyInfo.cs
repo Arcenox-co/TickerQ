@@ -17,5 +17,7 @@
 [assembly: InternalsVisibleTo("TickerQ.EntityFrameworkCore.Tests")]
 [assembly: InternalsVisibleTo("TickerQ.Caching.StackExchangeRedis.Tests")]
 [assembly: InternalsVisibleTo("TickerQ.MongoDB.Tests")]
+[assembly: InternalsVisibleTo("TickerQ.Scripting")]
+[assembly: InternalsVisibleTo("TickerQ.Scripting.Tests")]
 // To be testable using NSubsitute
 [assembly: InternalsVisibleTo("DynamicProxyGenAssembly2")]

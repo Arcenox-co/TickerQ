@@ -1,3 +1,4 @@
+import { FunctionOrigin } from "@/components/cron/FunctionLabel";
 import type { ReactNode } from "react";
 import type { Control, FieldPath, FieldValues } from "react-hook-form";
 import {
@@ -21,6 +22,8 @@ export type SelectOption = {
   value: string;
   label: string;
   secondary?: string;
+  /** Small pill after the label, e.g. "Script" for a dashboard-authored function. */
+  badge?: string;
 };
 
 export type SelectFieldProps<T extends FieldValues> = {
@@ -74,11 +77,18 @@ export function SelectField<T extends FieldValues>({
             </FormControl>
             <SelectContent>
               {options.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
+                <SelectItem key={opt.value} value={opt.value} textValue={[opt.label, opt.secondary].filter(Boolean).join(" ")}>
                   <span>{opt.label}</span>
-                  {opt.secondary && (
+                  {opt.badge && opt.secondary ? (
+                    <FunctionOrigin runtime={opt.badge} worker={opt.secondary} badge />
+                  ) : opt.badge && (
+                    <span className="ml-1.5 rounded-sm border border-primary/30 bg-primary/10 px-1 text-[9px] font-medium uppercase tracking-wide text-primary">
+                      {opt.badge}
+                    </span>
+                  )}
+                  {opt.secondary && !opt.badge && (
                     <span className="ml-1.5 text-muted-foreground/50">
-                      - {opt.secondary}
+                      · {opt.secondary}
                     </span>
                   )}
                 </SelectItem>

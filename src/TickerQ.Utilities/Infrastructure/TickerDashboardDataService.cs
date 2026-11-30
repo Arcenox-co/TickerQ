@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using TickerQ.Utilities.DashboardDtos;
 using TickerQ.Utilities.Entities;
+using TickerQ.Utilities.Entities.BaseEntity;
 using TickerQ.Utilities.Enums;
 using TickerQ.Utilities.Interfaces;
 using TickerQ.Utilities.Models;
@@ -71,7 +72,7 @@ namespace TickerQ.Utilities.Infrastructure
             filter ??= new TimeTickerQueryFilter();
             // Native providers project scalars without loading navigation graphs.
             // Legacy query providers retain their relationship-loading fallback.
-            var query = TimeMetadataQuery().WithRelated(TickerRelation.Children);
+            var query = FilterFunctionTarget(TimeMetadataQuery().WithRelated(TickerRelation.Children), filter.WorkerName, filter.FunctionKey);
 
             if (!string.IsNullOrWhiteSpace(filter.FunctionName))
                 query = query.Where(x => x.Function.Contains(filter.FunctionName));
@@ -186,9 +187,13 @@ namespace TickerQ.Utilities.Infrastructure
             }
             var counts = all.Where(x => x.ParentId.HasValue).GroupBy(x => x.ParentId.Value).ToDictionary(x => x.Key, x => x.Count());
             foreach (var item in all) item.ChildCount = counts.GetValueOrDefault(item.Id);
-            if (all.Count > 1) all[0].ChainSummary = ChainExecutionSummaryDto.FromStatuses(all
-                .Where(x => !TickerChainInfrastructure.IsParallelGroup(x.FunctionName))
-                .Select(x => x.Status));
+            if (all.Count > 1)
+            {
+                all[0].ChainWorkerFunctions = GetWorkerFunctions(all.Select(x => x.FunctionName));
+                all[0].ChainSummary = ChainExecutionSummaryDto.FromStatuses(all
+                    .Where(x => !TickerChainInfrastructure.IsParallelGroup(x.FunctionName))
+                    .Select(x => x.Status));
+            }
             return all;
         }
 
@@ -198,7 +203,7 @@ namespace TickerQ.Utilities.Infrastructure
             CronTickerQueryFilter filter, CancellationToken cancellationToken = default)
         {
             filter ??= new CronTickerQueryFilter();
-            var query = CronMetadataQuery();
+            var query = FilterFunctionTarget(CronMetadataQuery(), filter.WorkerName, filter.FunctionKey);
 
             if (!string.IsNullOrWhiteSpace(filter.FunctionName))
                 query = query.Where(x => x.Function.Contains(filter.FunctionName));
@@ -223,20 +228,35 @@ namespace TickerQ.Utilities.Infrastructure
 
             query = ApplyCronTickerSort(query, filter.SortBy, filter.SortDescending);
 
-            var result = await query.ToPaginatedAsync(filter.PageNumber, filter.PageSize, cancellationToken)
-                .ConfigureAwait(false);
-
-            var items = new List<CronTickerFlatDto>(result.Items.Count());
-            foreach (var cron in result.Items)
+            var items = new List<CronTickerFlatDto>();
+            int total;
+            var page = Math.Max(1, filter.PageNumber);
+            var pageSize = Math.Clamp(filter.PageSize, 1, 1000);
+            if (filter.LastRunStatuses is { Length: > 0 })
             {
-                items.Add(await MapCronTickerWithLastRunAsync(cron, cancellationToken).ConfigureAwait(false));
+                // A schedule's latest run determines membership before paging. Only fetch
+                // occurrence counts and chain summaries for schedules on the requested page.
+                total = 0;
+                var offset = (long)(page - 1) * pageSize;
+                foreach (var cron in await query.ToArrayAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var last = await ReadLastCronRunAsync(cron.Id, cancellationToken).ConfigureAwait(false);
+                    if (last == null || !filter.LastRunStatuses.Contains(last.Status)) continue;
+                    if (total >= offset && items.Count < pageSize)
+                        items.Add(await MapCronTickerWithLastRunAsync(cron, cancellationToken, last).ConfigureAwait(false));
+                    total++;
+                }
+            }
+            else
+            {
+                var result = await query.ToPaginatedAsync(page, pageSize, cancellationToken).ConfigureAwait(false);
+                total = result.TotalCount;
+                foreach (var cron in result.Items)
+                    items.Add(await MapCronTickerWithLastRunAsync(cron, cancellationToken).ConfigureAwait(false));
             }
 
-            if (filter.LastRunStatuses is { Length: > 0 })
-                items = items.Where(x => x.LastRunStatus.HasValue && filter.LastRunStatuses.Contains(x.LastRunStatus.Value)).ToList();
-
             await PopulateCronChainSummariesAsync(items, cancellationToken).ConfigureAwait(false);
-            return new PaginationResult<CronTickerFlatDto>(items.ToArray(), result.TotalCount, result.PageNumber, result.PageSize);
+            return new PaginationResult<CronTickerFlatDto>(items.ToArray(), total, page, pageSize);
         }
 
         public async Task<CronTickerFlatDto> GetCronTickerByIdAsync(
@@ -306,6 +326,7 @@ namespace TickerQ.Utilities.Infrastructure
                     chain.Root.OriginCronTickerId == item.CronTickerId)
                 {
                     item.ChainSummary = chain.Summary;
+                    item.ChainWorkerFunctions = chain.WorkerFunctions;
                     if (item.LockHolder == null) item.ChainLockHolder = chain.Root.LockHolder;
                 }
             }
@@ -331,7 +352,7 @@ namespace TickerQ.Utilities.Infrastructure
                 //
                 // Legacy providers load relationships here. Native projections
                 // calculate child counts using the bounded chain-summary read below.
-                var timeQuery = TimeMetadataQuery()
+                var timeQuery = FilterFunctionTarget(TimeMetadataQuery(), filter.WorkerName, filter.FunctionKey)
                     .WithRelated(TickerRelation.Children)
                     .Where(x => x.ExecutedAt != null && x.ParentId == null);
                 timeQuery = ApplyExecutionTimeFilters(timeQuery, filter);
@@ -344,11 +365,29 @@ namespace TickerQ.Utilities.Infrastructure
                 var cronQuery = OccurrenceMetadataQuery()
                     .Where(x => x.ExecutedAt != null);
                 cronQuery = ApplyExecutionOccurrenceFilters(cronQuery, filter);
-                var cronItems = await cronQuery.ToArrayAsync(cancellationToken).ConfigureAwait(false);
-                foreach (var item in cronItems)
+                if (filter.WorkerName != null || !string.IsNullOrEmpty(filter.FunctionKey))
                 {
-                    var parent = await ReadCronMetadataAsync(item.CronTickerId, cancellationToken).ConfigureAwait(false);
-                    all.Add(MapOccurrenceToExecution(item, parent?.Function, parent?.Retries ?? 0));
+                    var schedules = await FilterFunctionTarget(CronMetadataQuery(), filter.WorkerName, filter.FunctionKey)
+                        .ToArrayAsync(cancellationToken).ConfigureAwait(false);
+                    foreach (var batch in schedules.Chunk(128))
+                    {
+                        var parents = batch.ToDictionary(x => x.Id);
+                        var query = cronQuery.Where(ScalarMembershipExpression.Contains<CronTickerOccurrenceEntity<TCronTicker>, Guid>(
+                            parents.Keys.ToArray(), x => x.CronTickerId));
+                        foreach (var item in await query.ToArrayAsync(cancellationToken).ConfigureAwait(false))
+                        {
+                            var parent = parents[item.CronTickerId];
+                            all.Add(MapOccurrenceToExecution(item, parent.Function, parent.Retries));
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var item in await cronQuery.ToArrayAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        var parent = await ReadCronMetadataAsync(item.CronTickerId, cancellationToken).ConfigureAwait(false);
+                        all.Add(MapOccurrenceToExecution(item, parent?.Function, parent?.Retries ?? 0));
+                    }
                 }
             }
 
@@ -486,6 +525,7 @@ namespace TickerQ.Utilities.Infrastructure
                 Type = ExecutionType.CronOccurrence,
                 CronTickerId = occ.CronTickerId,
                 FunctionName = function,
+                ChainWorkerFunctions = GetCronWorkerFunctions(parent),
                 Status = occ.Status,
                 ScheduledFor = occ.ExecutionTime,
                 ElapsedTime = occ.ElapsedTime,
@@ -589,8 +629,12 @@ namespace TickerQ.Utilities.Infrastructure
             };
         }
 
+        private Task<CronTickerOccurrenceEntity<TCronTicker>> ReadLastCronRunAsync(Guid cronId, CancellationToken cancellationToken)
+            => OccurrenceMetadataQuery().Where(x => x.CronTickerId == cronId && x.ExecutedAt != null)
+                .OrderByDescending(x => x.ExecutedAt).FirstOrDefaultAsync(cancellationToken);
+
         private async Task<CronTickerFlatDto> MapCronTickerWithLastRunAsync(
-            TCronTicker c, CancellationToken cancellationToken)
+            TCronTicker c, CancellationToken cancellationToken, CronTickerOccurrenceEntity<TCronTicker> lastRun = null)
         {
             var priority = TickerTaskPriority.Normal;
             if (TickerFunctionProvider.TickerFunctions.TryGetValue(c.Function, out var info))
@@ -598,13 +642,13 @@ namespace TickerQ.Utilities.Infrastructure
 
             var occurrences = OccurrenceMetadataQuery().Where(x => x.CronTickerId == c.Id);
             var occurrenceCount = await occurrences.CountAsync(cancellationToken).ConfigureAwait(false);
-            var lastRun = await occurrences.Where(x => x.ExecutedAt != null)
-                .OrderByDescending(x => x.ExecutedAt).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            lastRun ??= await ReadLastCronRunAsync(c.Id, cancellationToken).ConfigureAwait(false);
 
             return new CronTickerFlatDto
             {
                 Id = c.Id,
                 Chain = c.Chain,
+                ChainWorkerFunctions = GetCronWorkerFunctions(c),
                 FunctionName = c.Function,
                 Expression = c.Expression,
                 Description = c.Description,
@@ -773,6 +817,20 @@ namespace TickerQ.Utilities.Infrastructure
             return ordered.ToList();
         }
 
+        private static ITickerQueryable<T> FilterFunctionTarget<T>(ITickerQueryable<T> query, string workerName, string functionKey)
+            where T : BaseTickerEntity
+        {
+            if (!string.IsNullOrEmpty(functionKey))
+                query = query.Where(x => x.Function == functionKey);
+
+            if (workerName == null) return query;
+            if (workerName.Length == 0)
+                return query.Where(x => x.Function != null && !x.Function.Contains("@"));
+
+            var suffix = "@" + workerName.ToLowerInvariant();
+            return query.Where(x => x.Function != null && x.Function.ToLower().EndsWith(suffix));
+        }
+
         private static ITickerQueryable<TTimeTicker> ApplyExecutionTimeFilters(
             ITickerQueryable<TTimeTicker> query, ExecutionQueryFilter filter)
         {
@@ -874,6 +932,7 @@ namespace TickerQ.Utilities.Infrastructure
                 return new FunctionInfoDto
                 {
                     FunctionName = descriptor.FunctionName,
+                    Origin = descriptor.RemoteOrigin,
                     ContractVersion = descriptor.ContractVersion,
                     RequestContract = requestDto,
                     RequestType = request?.TypeName,
@@ -882,7 +941,10 @@ namespace TickerQ.Utilities.Infrastructure
                     CronExpression = descriptor.CronExpression,
                     MaxConcurrency = registry.Functions.TryGetValue(descriptor.FunctionName, out var function)
                         ? function.MaxConcurrency
-                        : null
+                        : null,
+                    Source = TickerFunctionProvider.IsDynamicFunction(descriptor.FunctionName) ? "script"
+                        : TickerFunctionProvider.ResolveNodeName(descriptor.FunctionName) != null ? "remote"
+                        : "code",
                 };
             }).ToList();
 

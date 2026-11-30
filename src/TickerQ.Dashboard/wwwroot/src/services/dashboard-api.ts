@@ -2,6 +2,10 @@ import type { IntegrationConfiguration, IntegrationSnapshot, IntegrationDelivery
 import type {
   PromiseAnalytics, PromiseFixAllResult, PromiseFixResult, PromiseJobList, PromiseSettingsChange, PromiseSnapshot,
 } from "./promise-types";
+import type {
+  ScriptDetail, ScriptDraft, ScriptLibraryDetail, ScriptLibraryInput, ScriptLibraryListResponse,
+  ScriptLibraryValidationResult, ScriptListResponse, ScriptTestRunRequest, ScriptTestRunResult, ScriptValidationResult,
+} from "./script-types";
 import { resolveDashboardUrl } from "@/lib/runtime-config";
 import { formatApiErrorMessage } from "@/lib/api-error-message";
 import { tokenStore } from "@/lib/auth/token-store";
@@ -20,6 +24,7 @@ import type {
   CronTickerFlatDto,
   CronTickerQueryFilter,
   DuplicateTimeTickerRequest,
+  JobRequestOverride,
   ExecutionFlatDto,
   ExecutionQueryFilter,
   FunctionInfoDto,
@@ -28,6 +33,7 @@ import type {
   LicenseResponse,
   NextTickerDto,
   NodeDto,
+  DashboardCluster,
   NodeJobCount,
   PaginationResult,
   StatusCount,
@@ -186,7 +192,28 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 // ===== Reads =====
 
+export type JobRequestTarget = string | { id: string; body: JobRequestOverride };
+
+export type WorkerRunPath = "time-tickers" | "cron-occurrences";
+export interface WorkerRun {
+  runId: string;
+  startedAtUtc: string;
+  state: string;
+  detail?: string;
+  request?: string;
+  previousRunId?: string;
+  retryCount: number;
+  retryBudget: number;
+  retryCountReported: boolean;
+  resolvedBy?: string;
+  scheduledRetries?: { attempt: number; delaySeconds: number; scheduledAtUtc: string }[];
+}
+
 export const dashboardApi = {
+  workerRuns: (kind: WorkerRunPath, id: string, before: string | null, signal?: AbortSignal) =>
+    get<WorkerRun[]>(`/${kind}/${id}/runs${before ? "?before=" + before : ""}`, signal),
+  resolveWorkerRun: (kind: WorkerRunPath, id: string, run: string, note: string) =>
+    post<void>(`/${kind}/${id}/runs/${run}/resolve`, { note }),
   getIntegrations: (signal?: AbortSignal) => get<IntegrationSnapshot>("/integrations", signal),
   saveIntegrations: (body: IntegrationConfiguration) => put<void>("/integrations", body),
   previewIntegration: (provider: string, payloadTemplate: string | null, messageKind = "job_alert", monitorKind = "long_running") =>
@@ -235,6 +262,8 @@ export const dashboardApi = {
     get<TickerRequestPayloadResponse>(`/cron-tickers/${id}/request`, signal),
   getCronOccurrenceRequest: (id: string, signal?: AbortSignal) =>
     get<TickerRequestPayloadResponse>(`/cron-occurrences/${id}/request`, signal),
+  getCronOccurrenceResult: (id: string, signal?: AbortSignal) =>
+    get<TickerResultPayloadResponse>(`/cron-occurrences/${id}/result`, signal),
 
   // Executions
   queryExecutions: (f: ExecutionQueryFilter, signal?: AbortSignal) =>
@@ -253,6 +282,9 @@ export const dashboardApi = {
     get<ExecutionFlatDto[]>(`/overview/recent-activity?count=${count}`, signal),
 
   // Nodes / Functions
+  getCluster: (signal?: AbortSignal) => get<DashboardCluster>("/cluster", signal),
+  getWorkerFunctions: (name: string, signal?: AbortSignal) =>
+    get<string[]>(`/cluster/worker-functions?name=${encodeURIComponent(name)}`, signal),
   getNodes: (signal?: AbortSignal) => get<NodeDto[]>("/nodes", signal),
   getNodeFunctions: (nodeName: string, signal?: AbortSignal) =>
     get<FunctionInfoDto[]>(
@@ -261,6 +293,32 @@ export const dashboardApi = {
     ),
   getAllFunctions: (signal?: AbortSignal) =>
     get<FunctionInfoDto[]>("/functions", signal),
+
+  // Scripts: jobs written in the dashboard (optional TickerQ.Scripting package). Reads answer 200 with
+  // `available: false` when the package is missing; writes send `expectedVersion` and answer 409 when stale.
+  getScripts: (signal?: AbortSignal) => get<ScriptListResponse>("/scripts", signal),
+  getScript: (id: string, signal?: AbortSignal) => get<ScriptDetail>(`/scripts/${id}`, signal),
+  createScript: (name: string, draft?: ScriptDraft | null) =>
+    post<ScriptDetail>("/scripts", { name, draft: draft ?? undefined }),
+  saveScriptDraft: (id: string, draft: ScriptDraft, expectedVersion: number) =>
+    put<ScriptDetail>(`/scripts/${id}/draft`, { draft, expectedVersion }),
+  validateScript: (draft: ScriptDraft, signal?: AbortSignal) =>
+    post<ScriptValidationResult>("/scripts/validate", draft, signal),
+  publishScript: (id: string, expectedVersion: number) =>
+    post<ScriptDetail>(`/scripts/${id}/publish`, { expectedVersion }),
+  restoreScriptVersion: (id: string, versionNumber: number, expectedVersion: number) =>
+    post<ScriptDetail>(`/scripts/${id}/restore`, { versionNumber, expectedVersion }),
+  setScriptEnabled: (id: string, enabled: boolean, expectedVersion: number) =>
+    put<ScriptDetail>(`/scripts/${id}/enabled`, { enabled, expectedVersion }),
+  deleteScript: (id: string) => del<void>(`/scripts/${id}`),
+  testRunScript: (id: string, body: ScriptTestRunRequest) =>
+    post<ScriptTestRunResult>(`/scripts/${id}/test-run`, body),
+  getScriptLibraries: (signal?: AbortSignal) => get<ScriptLibraryListResponse>("/scripts/libraries", signal),
+  getScriptLibrary: (id: string, signal?: AbortSignal) => get<ScriptLibraryDetail>(`/scripts/libraries/${id}`, signal),
+  validateScriptLibrary: (input: ScriptLibraryInput, signal?: AbortSignal) =>
+    post<ScriptLibraryValidationResult>("/scripts/libraries/validate", input, signal),
+  addScriptLibrary: (input: ScriptLibraryInput) => post<ScriptLibraryDetail>("/scripts/libraries", input),
+  deleteScriptLibrary: (id: string) => del<void>(`/scripts/libraries/${id}`),
 
   // Reusable templates and non-executable time-ticker drafts
   getDefinitions: (
@@ -397,9 +455,9 @@ export const dashboardApi = {
     post<BulkActionResponse>("/tickers/bulk-cancel", { ids }),
   bulkRetryExecutions: (items: BulkRetryItem[]) =>
     post<BulkActionResponse>("/executions/bulk-retry", { items }),
-  runTimeTicker: (id: string) => post<void>(`/time-tickers/${id}/run`),
-  retryTimeTickerFromHere: (id: string) =>
-    post<AddTickerResponse>(`/time-tickers/${id}/retry-from-here`),
+  runTimeTicker: (id: string, body?: JobRequestOverride) => post<void>(`/time-tickers/${id}/run`, body),
+  retryTimeTickerFromHere: (id: string, body?: JobRequestOverride) =>
+    post<AddTickerResponse>(`/time-tickers/${id}/retry-from-here`, body),
   testRunFunction: (body: TestRunRequest) =>
     post<TestRunResponse>("/functions/test-run", body),
   testRunChain: (body: AddTimeTickerChainRequest) =>
@@ -422,7 +480,7 @@ export const dashboardApi = {
   toggleCronTicker: (id: string, body: ToggleCronTickerBody) =>
     post<void>(`/cron-tickers/${id}/toggle`, body),
   runCronTicker: (id: string) => post<void>(`/cron-tickers/${id}/run`),
-  rerunCronOccurrence: (id: string) => post<void>(`/cron-occurrences/${id}/run`),
+  rerunCronOccurrence: (id: string, body?: JobRequestOverride) => post<void>(`/cron-occurrences/${id}/run`, body),
   deleteCronTicker: (id: string) => del<void>(`/cron-tickers/${id}`),
 
   deleteCronOccurrence: (id: string) => del<void>(`/cron-occurrences/${id}`),

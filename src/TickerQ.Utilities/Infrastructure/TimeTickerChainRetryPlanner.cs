@@ -31,7 +31,7 @@ internal static class TimeTickerChainRetryPlanner
         string lockHolder,
         DateTime executionTime,
         DateTime now,
-        DateTime? leaseUntil)
+        DateTime? leaseUntil, TickerRerunRequest request = null)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -76,6 +76,14 @@ internal static class TimeTickerChainRetryPlanner
             throw new TickerValidatorException("The selected job is not connected to its persisted chain root.");
         if (path.Count > 50)
             throw new TickerValidatorException("The selected chain exceeds the safe retry depth of 50 levels.");
+
+        if (request != null)
+        {
+            var selected = byId[selectedId];
+            if (selected.Function != request.Function)
+                throw new TickerValidatorException("The selected function has changed. Refresh the job before retrying.");
+            selected.Request = request.Payload.ToArray();
+        }
 
         var pathSet = path.ToHashSet();
         var passThrough = path.Take(path.Count - 1).ToHashSet();

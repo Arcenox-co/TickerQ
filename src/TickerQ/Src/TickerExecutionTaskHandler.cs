@@ -172,7 +172,7 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
         return new TickerWorkerExecutionResult(
             context.Status,
             context.Status is TickerStatus.Done or TickerStatus.DueDone ? null : context.ExceptionDetails,
-            context.ResultEnvelope);
+            context.ResultEnvelope) { RetryCount = context.RetryCount };
     }
 
     public async Task ExecuteTestChainAsync(
@@ -560,6 +560,7 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
         {
             FunctionName = context.FunctionName,
             Id = context.TickerId,
+            RunId = context.RunId != Guid.Empty ? context.RunId : context.AcquisitionToken ?? Guid.NewGuid(),
             AcquisitionToken = context.AcquisitionToken,
             RuntimePartitionKey = context.RuntimePartitionKey,
             ParentId = context.ParentId,
@@ -777,7 +778,7 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
                     await InvokeAttemptAsync(cancellationTokenSource.Token).ConfigureAwait(false);
 
                 success = true;
-                context.RetryCount = attempt;
+                context.RetryCount = tickerFunctionContext.RetryCount;
                 break;
             }
             catch (TickerExecutionTimeoutException ex)
@@ -951,6 +952,9 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
         stopWatch.Stop();
         totalStopWatch.Stop();
 
+        if (usesRemoteRetryPolicy)
+            context.SetRetryCount(tickerFunctionContext.RetryCount);
+
         // Persist the *total* time (first attempt start → final outcome, includes
         // retry waits). The per-attempt stopWatch is still used for instrumentation
         // ("attempt X failed in 200ms") but doesn't reflect user-lived duration.
@@ -967,6 +971,9 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
             // any result from an earlier successful run; a present JSON "null" remains an envelope.
             context.SetResultEnvelope(
                 tickerFunctionContext.ResultSink.HasResult ? tickerFunctionContext.ResultSink.Envelope : null);
+            // The log ends with what the run produced, once, for every kind of function.
+            if (tickerFunctionContext.ResultSink.HasResult)
+                _lifecycle?.ResultPublished(context);
 
             // Add success tags to activity
             jobActivity?.SetTag("tickerq.job.final_status", context.Status.ToString());
@@ -1121,12 +1128,28 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
         InternalFunctionContext context,
         TickerFunctionContext executionContext)
     {
+        if (executionContext.RetryCount > context.RetryCount)
+            context.SetRetryCount(executionContext.RetryCount);
         var terminal = context.IsPropertyTracked(nameof(InternalFunctionContext.Status)) &&
                        context.Status is TickerStatus.Done or TickerStatus.DueDone or TickerStatus.Failed
                            or TickerStatus.Cancelled or TickerStatus.Skipped;
-        return !executionContext.IsRemoteCallbackExecution || !terminal
-            ? _store.UpdateTickerAsync(context)
-            : PersistRemoteTerminalUpdateAsync(context, executionContext);
+        if (!terminal) return _store.UpdateTickerAsync(context);
+        if (executionContext.WorkerRunCommitted is { } commit)
+        {
+            var acknowledged = executionContext.IsRemoteCallbackExecution
+                ? PersistRemoteTerminalUpdateAsync(context, executionContext)
+                : _store.UpdateTickerFromRemoteAsync(context);
+            return CompleteWorkerRunAsync(acknowledged, commit);
+        }
+        return executionContext.IsRemoteCallbackExecution
+            ? PersistRemoteTerminalUpdateAsync(context, executionContext)
+            : _store.UpdateTickerAsync(context);
+    }
+
+    private static async Task CompleteWorkerRunAsync(Task update, Func<Task> commit)
+    {
+        await update.ConfigureAwait(false);
+        await commit().ConfigureAwait(false);
     }
 
     private async Task PersistRemoteTerminalUpdateAsync(
@@ -1220,6 +1243,8 @@ internal partial class TickerExecutionTaskHandler : ITickerExecutionTaskHandler
         var executableRetryInterval = Math.Min(
             retryInterval, DefinedCronExecutionLimits.MaxRetryIntervalSeconds);
         _lifecycle?.RetryScheduled(context, attempt, executableRetryInterval);
+        if (context.WorkerRetryScheduled != null)
+            await context.WorkerRetryScheduled(attempt, executableRetryInterval, cancellationTokenSource.Token);
         using var retrying = mode == ExecutionMode.Scheduler && executableRetryInterval > 0
             ? _executionScheduler?.BeginRetryDelay()
             : null;

@@ -14,6 +14,31 @@ namespace TickerQ.SDK.Tests;
 /// </summary>
 public class TickerQFunctionSyncServiceTests
 {
+    [Theory]
+    [InlineData("http://worker.example")]
+    [InlineData("https://user:secret@worker.example")]
+    [InlineData("file:///tmp/worker")]
+    public void DirectEndpoint_RejectsUnsafeTargets(string endpoint) =>
+        Assert.Throws<ArgumentException>(() => new TickerSdkOptions().ConnectToCore(endpoint));
+
+    [Fact]
+    public void DirectManifest_AdvertisesTheSameTypedContractAsTheHubAndIncludesResults()
+    {
+        var request = CompleteTyped().Request;
+        var result = new TickerResultContract("Report", schemaJson: SchemaJson);
+        var descriptor = new TickerFunctionDescriptor("Billing.Report", request: request, result: result);
+        var epoch = Guid.NewGuid();
+        var bytes = TickerQFunctionSyncService.BuildDirectManifest("billing", epoch, [descriptor, Requestless()]);
+        using var json = System.Text.Json.JsonDocument.Parse(bytes.Memory);
+        var root = json.RootElement;
+        Assert.Equal(epoch, root.GetProperty("nodeEpoch").GetGuid());
+        Assert.Equal("billing", root.GetProperty("nodeName").GetString());
+        var functions = root.GetProperty("functions");
+        Assert.Equal(request.Fingerprint, functions[0].GetProperty("requestContract").GetProperty("fingerprint").GetString());
+        Assert.Equal(result.Fingerprint, functions[0].GetProperty("resultContract").GetProperty("fingerprint").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, functions[1].GetProperty("requestContract").ValueKind);
+    }
+
     private const string SchemaJson =
         "{\"type\":\"object\",\"properties\":{\"OrderId\":{\"type\":\"string\"}},\"required\":[\"OrderId\"]}";
 

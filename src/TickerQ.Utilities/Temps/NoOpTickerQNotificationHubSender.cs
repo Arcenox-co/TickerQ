@@ -32,5 +32,6 @@ namespace TickerQ.Utilities.Temps
         public void UpdateHostException(string exceptionMessage) { }
         public Task UpdateNodeHeartBeatAsync(JsonElement nodeHeartBeat) => Task.CompletedTask;
         public Task PromisesChangedAsync() => Task.CompletedTask;
+        public Task ScriptsChangedAsync() => Task.CompletedTask;
     }
 }

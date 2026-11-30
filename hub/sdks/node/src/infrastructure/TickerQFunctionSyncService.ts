@@ -22,11 +22,9 @@ export class TickerQFunctionSyncService {
     }
 
     /**
-     * Sync all registered functions with the Hub.
-     *
-     * POST /api/apps/sync/nodes-functions/batch
+     * Build the canonical manifest used by Hub sync and direct Core registration.
      */
-    async syncAsync(signal?: AbortSignal): Promise<SyncNodesAndFunctionsResult | null> {
+    buildManifest(): Node {
         const functions = TickerFunctionProvider.tickerFunctions;
         const requestInfos = TickerFunctionProvider.tickerFunctionRequestInfos;
         const resultInfos = TickerFunctionProvider.tickerFunctionResultInfos;
@@ -60,6 +58,11 @@ export class TickerQFunctionSyncService {
             functions: nodeFunctions,
         };
 
+        return node;
+    }
+
+    async syncAsync(signal?: AbortSignal): Promise<SyncNodesAndFunctionsResult | null> {
+        const node = this.buildManifest();
         const result = await this.client.postAsync<Node, SyncNodesAndFunctionsResult>(
             '/api/apps/sync/nodes-functions/batch',
             node,

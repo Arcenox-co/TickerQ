@@ -237,7 +237,9 @@ function buildContract(
     }
 
     const mediaType = definition.mediaType ?? 'application/json';
-    const required = definition.required ?? true;
+    // Core result envelopes are optional; a present JSON null still counts as a result.
+    // Use the same optionality in the fingerprint on both sides of the stream.
+    const required = kind === 'result' ? false : definition.required ?? true;
     const schemaDialect = definition.schemaDialect ?? SCHEMA_DIALECT_2020_12;
     if (schemaDialect !== SCHEMA_DIALECT_2020_12) {
         throw new Error(`TickerQ: unsupported ${kind} contract schema dialect '${schemaDialect}'. Only '${SCHEMA_DIALECT_2020_12}' is supported.`);

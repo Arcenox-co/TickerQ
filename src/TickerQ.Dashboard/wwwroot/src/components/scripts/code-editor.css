@@ -1,0 +1,39 @@
+/*
+ * Syntax colors for the script editor. The highlighter tags tokens with a class per lezer tag
+ * ("cm-tok-keyword", "cm-tok-definition-variableName"), so both themes live here and the editor
+ * follows the app's .dark class without a rebuild. Chrome colors (gutters, selection, tooltips) come
+ * from the EditorView theme in CodeEditor.tsx, which reads the same CSS variables.
+ */
+.cm-tok-keyword { color: #7c3aed; }
+.cm-tok-atom, .cm-tok-bool, .cm-tok-url, .cm-tok-contentSeparator, .cm-tok-labelName { color: #1d4ed8; }
+.cm-tok-literal, .cm-tok-inserted { color: #15803d; }
+.cm-tok-string, .cm-tok-deleted { color: #b45309; }
+.cm-tok-regexp, .cm-tok-escape, .cm-tok-special-string { color: #c2410c; }
+.cm-tok-definition-variableName { color: #0e7490; }
+.cm-tok-local-variableName { color: #0f766e; }
+.cm-tok-typeName, .cm-tok-namespace { color: #0f766e; }
+.cm-tok-className { color: #0369a1; }
+.cm-tok-special-variableName, .cm-tok-macroName { color: #4338ca; }
+.cm-tok-definition-propertyName { color: #1d4ed8; }
+.cm-tok-comment { color: #6b7280; font-style: italic; }
+.cm-tok-meta { color: #6b7280; }
+.cm-tok-invalid { text-decoration: underline wavy #dc2626; }
+.cm-tok-link { text-decoration: underline; }
+.cm-tok-heading { font-weight: 600; text-decoration: underline; }
+.cm-tok-emphasis { font-style: italic; }
+.cm-tok-strong { font-weight: 600; }
+.cm-tok-strikethrough { text-decoration: line-through; }
+
+.dark .cm-tok-keyword { color: #c4b5fd; }
+.dark .cm-tok-atom, .dark .cm-tok-bool, .dark .cm-tok-url, .dark .cm-tok-contentSeparator, .dark .cm-tok-labelName { color: #93c5fd; }
+.dark .cm-tok-literal, .dark .cm-tok-inserted { color: #86efac; }
+.dark .cm-tok-string, .dark .cm-tok-deleted { color: #fcd34d; }
+.dark .cm-tok-regexp, .dark .cm-tok-escape, .dark .cm-tok-special-string { color: #fdba74; }
+.dark .cm-tok-definition-variableName { color: #67e8f9; }
+.dark .cm-tok-local-variableName { color: #5eead4; }
+.dark .cm-tok-typeName, .dark .cm-tok-namespace { color: #2dd4bf; }
+.dark .cm-tok-className { color: #7dd3fc; }
+.dark .cm-tok-special-variableName, .dark .cm-tok-macroName { color: #a5b4fc; }
+.dark .cm-tok-definition-propertyName { color: #93c5fd; }
+.dark .cm-tok-comment, .dark .cm-tok-meta { color: #8b93a3; }
+.dark .cm-tok-invalid { text-decoration-color: #f87171; }

@@ -65,6 +65,25 @@ public sealed class TickerExecutionTaskHandlerRouterTests
     }
 
     [Fact]
+    public async Task DashboardTests_ForwardToCoreWithTheOriginalContextAndToken()
+    {
+        var local = Substitute.For<ITickerExecutionTaskHandler>();
+        await using var services = new ServiceCollection()
+            .AddSingleton(local)
+            .BuildServiceProvider();
+        var router = new TickerExecutionTaskHandlerRouter(services, new TickerRemoteExecutionTaskHandler(services));
+        var context = new InternalFunctionContext { TickerId = Guid.NewGuid(), IsTestRun = true };
+        using var cancellation = new CancellationTokenSource();
+        var expected = new TickerWorkerExecutionResult(TickerStatus.Done, null, null);
+        local.ExecuteWorkerTaskAsync(context, false, cancellation.Token).Returns(expected);
+
+        Assert.Same(expected, await router.ExecuteWorkerTaskAsync(context, false, cancellation.Token));
+        await router.ExecuteTestChainAsync(context, cancellation.Token);
+        await local.Received(1).ExecuteTestChainAsync(context, cancellation.Token);
+        await local.DidNotReceiveWithAnyArgs().ExecuteTaskAsync(default!, default, default);
+    }
+
+    [Fact]
     public async Task RemoteCompatibilityHandler_BlocksBeforeDelegate_WhenLicenseDeniesExecution()
     {
         const string functionName = "BlockedRemote@node-a";

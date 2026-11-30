@@ -62,6 +62,10 @@ internal sealed class RedisKeyBuilder
     internal string DefinitionName(string nameKey) => Key($"definitions:name:{nameKey}");
     internal string PromiseStateIds => Key("promises:ids");
     internal string PromiseState(Guid id) => Key($"promises:{id}");
+    /// <summary>Dashboard scripts and libraries: the set of ids and one string per row.</summary>
+    internal string ScriptIds => Key("scripts:ids");
+    internal string WorkerRun(string key) => Key($"worker-run:{key}");
+    internal string Script(Guid id) => Key($"scripts:{id}");
     internal string SchedulePolicyIds => Key("schedule-policies:ids");
     internal string SchedulePolicy(Guid id) => Key($"schedule-policies:{id}");
     internal string SchedulePolicyName(string nameKey) => Key($"schedule-policies:name:{nameKey}");

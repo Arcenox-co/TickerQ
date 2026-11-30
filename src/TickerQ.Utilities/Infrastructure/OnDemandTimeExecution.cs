@@ -15,7 +15,7 @@ internal static class OnDemandTimeExecution
     internal static async Task<bool> RunAsync<TTimeTicker, TCronTicker>(
         ITickerPersistenceProvider<TTimeTicker, TCronTicker> persistence,
         ITickerQDispatcher dispatcher, ITickerQNotificationHubSender notifier,
-        string partition, Guid id, DateTime now, CancellationToken cancellationToken, ILogger logger = null)
+        string partition, Guid id, DateTime now, CancellationToken cancellationToken, ILogger logger = null, TickerRerunRequest request = null)
         where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
         where TCronTicker : CronTickerEntity, new()
     {
@@ -23,7 +23,9 @@ internal static class OnDemandTimeExecution
             throw new InvalidOperationException("The scheduler must be running and licensed before a time ticker can run immediately.");
         var existing = await persistence.GetTimeTickerById(id, cancellationToken).ConfigureAwait(false);
         if (existing == null || existing.ParentId.HasValue) return false;
-        var acquired = await persistence.AcquireTimeTickerOnDemandAsync(id, now, cancellationToken).ConfigureAwait(false);
+        var acquired = await (request == null
+            ? persistence.AcquireTimeTickerOnDemandAsync(id, now, cancellationToken)
+            : persistence.AcquireTimeTickerOnDemandWithRequestAsync(id, now, request, cancellationToken)).ConfigureAwait(false);
         if (acquired == null) return false;
 
         try

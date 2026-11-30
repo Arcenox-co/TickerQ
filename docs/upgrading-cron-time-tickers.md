@@ -5,6 +5,13 @@ seed ownership, non-destructive retirement, pending-occurrence reconciliation, a
 
 The upgrade is additive, but it is not schema-optional. Install the required schema before starting upgraded scheduler nodes.
 
+## Editing a request on rerun
+
+Before upgrading an existing EF Core store, generate and apply a host migration that adds the
+nullable binary column `RequestOverride` to `CronTickerOccurrences`. Existing occurrences inherit
+their schedule’s request. A dashboard rerun can save a replacement on that occurrence using its
+existing ID. Future occurrences continue to use the schedule’s request.
+
 ## Schedule policy schema
 
 Schedule policies add durable calendar definitions and execution evidence. The model is always

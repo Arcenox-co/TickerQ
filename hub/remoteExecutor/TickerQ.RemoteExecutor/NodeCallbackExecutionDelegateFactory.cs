@@ -45,16 +45,20 @@ internal static class NodeCallbackExecutionDelegateFactory
         {
             if (!context.AcquisitionToken.HasValue || context.AcquisitionToken == Guid.Empty) throw new InvalidOperationException("Node callback dispatch requires an acquisition token.");
             _ = ResolveSecret(signatureResolver);
-            var payload = await serviceProvider.GetRequiredService<IRemotePayloadLoader>().LoadPayloadAsync(context.Id, context.Type, ct).ConfigureAwait(false);
+            var direct = transportOverride == null ? null : serviceProvider.GetService<NodeGrpcTransport>();
+            var workerClosed = direct?.Find(Uri.UnescapeDataString(baseUri.Segments[1].TrimEnd('/')), nodeEpoch)?.Closed ?? CancellationToken.None;
+            var payload = context.RequestPayload ?? await serviceProvider.GetRequiredService<IRemotePayloadLoader>().LoadPayloadAsync(context.Id, context.Type, ct).ConfigureAwait(false);
             if (payload is { Length: > MaxRequestPayloadBytes }) throw new InvalidOperationException("Node callback request payload exceeded the 1 MiB limit.");
             if (payload is not null) try { using var _ = JsonDocument.Parse(payload); } catch (JsonException ex) { throw new InvalidOperationException("Node callback request payload must contain exactly one valid JSON value.", ex); }
 
             var identity = new NodeIdentity(context.Type, context.Id, context.AcquisitionToken.Value, Guid.NewGuid(), nodeEpoch);
+            using var logCapture = serviceProvider.GetService<NodeWorkerExecutionLogs>()?.Track(identity.DispatchId, nodeEpoch, context: context);
             var executeNonce = Guid.NewGuid();
             var execute = new NodeExecuteRequest(identity.TickerType, identity.TickerId, identity.AcquisitionToken, identity.DispatchId, identity.NodeEpoch,
                 identity.TickerId, identity.DispatchId, ToBareFunctionName(context.FunctionName), context.Type, context.RetryCount, context.IsDue,
                 context.ScheduledFor, context.ParentId, payload is not null, payload,
-                context.ParentResultEnvelope is null ? null : NodeResultEnvelope.From(context.ParentResultEnvelope));
+                context.ParentResultEnvelope is null ? null : NodeResultEnvelope.From(context.ParentResultEnvelope),
+                context.Retries, context.RetryIntervals, context.RunId);
             var executeBody = JsonSerializer.SerializeToUtf8Bytes(execute, JsonOptions);
             var cancellationSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancellationRegistration = ct.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), cancellationSignal);
@@ -69,7 +73,7 @@ internal static class NodeCallbackExecutionDelegateFactory
                     {
                         outcome = await ReconcileCancellationAsync(client, executeUri, cancelUri, signatureResolver, identity,
                             executeNonce, executeBody, initialExecute: null,
-                            allPriorExecuteAttemptsProvedNotStarted).ConfigureAwait(false);
+                            allPriorExecuteAttemptsProvedNotStarted, workerClosed).ConfigureAwait(false);
                     }
                     catch (RemoteExecutionNotStartedException)
                     {
@@ -96,7 +100,7 @@ internal static class NodeCallbackExecutionDelegateFactory
                     {
                         outcome = await ReconcileCancellationAsync(client, executeUri, cancelUri, signatureResolver, identity,
                             executeNonce, executeBody, executeAttempt,
-                            allPriorExecuteAttemptsProvedNotStarted).ConfigureAwait(false);
+                            allPriorExecuteAttemptsProvedNotStarted, workerClosed).ConfigureAwait(false);
                     }
                     catch (RemoteExecutionNotStartedException)
                     {
@@ -149,6 +153,7 @@ internal static class NodeCallbackExecutionDelegateFactory
                     // Once an execute may have left this process, every transport/auth/body/identity
                     // uncertainty is reconciled with the exact same identity, bytes and nonce.
                     allPriorExecuteAttemptsProvedNotStarted = false;
+                    CheckDirectConnection(workerClosed);
                     await Task.Delay(250, CancellationToken.None).ConfigureAwait(false);
                 }
             }
@@ -181,7 +186,7 @@ internal static class NodeCallbackExecutionDelegateFactory
 
     private static async Task<NodeExecutionOutcome> ReconcileCancellationAsync(HttpClient client, Uri executeUri, Uri cancelUri,
         Func<string?> signatureResolver, NodeIdentity identity, Guid executeNonce, byte[] executeBody,
-        Task<AuthenticatedReply>? initialExecute, bool allPriorExecuteAttemptsProvedNotStarted)
+        Task<AuthenticatedReply>? initialExecute, bool allPriorExecuteAttemptsProvedNotStarted, CancellationToken workerClosed)
     {
         var cancelNonce = Guid.NewGuid(); var controlNonce = Guid.NewGuid();
         var cancelBody = JsonSerializer.SerializeToUtf8Bytes(new NodeControlRequest(identity.TickerType, identity.TickerId,
@@ -262,6 +267,7 @@ internal static class NodeCallbackExecutionDelegateFactory
 
         while (true)
         {
+            CheckDirectConnection(workerClosed);
             await Task.Delay(250, CancellationToken.None).ConfigureAwait(false);
             try
             {
@@ -312,6 +318,12 @@ internal static class NodeCallbackExecutionDelegateFactory
         }
     }
 
+    private static void CheckDirectConnection(CancellationToken closed)
+    {
+        if (closed.IsCancellationRequested)
+            throw new WorkerOutcomeUnknownException("The Node worker disconnected before its signed outcome was received.", new IOException("Worker disconnected."));
+    }
+
     private static string ResolveSecret(Func<string?> signatureResolver)
     {
         var secret = signatureResolver();
@@ -327,6 +339,7 @@ internal static class NodeCallbackExecutionDelegateFactory
 
     private static void ApplyOutcome(TickerFunctionContext context, NodeExecutionOutcome outcome)
     {
+        if (outcome.RetryCount.HasValue) context.AcceptWorkerRetryCount(outcome.RetryCount.Value);
         if (outcome.Status == TickerStatus.Cancelled) throw new TaskCanceledException(outcome.ExceptionDetails ?? "Node execution was cancelled.");
         if (outcome.Status == TickerStatus.Failed) throw new InvalidOperationException(outcome.ExceptionDetails ?? "Node execution failed.");
         if (outcome.Status is not (TickerStatus.Done or TickerStatus.DueDone)) throw new InvalidOperationException($"Node callback returned non-terminal status '{outcome.Status}'.");
@@ -550,13 +563,13 @@ internal static class NodeCallbackExecutionDelegateFactory
     private sealed record NodeIdentity(TickerType TickerType, Guid TickerId, Guid AcquisitionToken, Guid DispatchId, Guid NodeEpoch);
     private sealed record NodeExecuteRequest(TickerType TickerType, Guid TickerId, Guid AcquisitionToken, Guid DispatchId, Guid NodeEpoch,
         Guid Id, Guid ExecutionId, string FunctionName, TickerType Type, int RetryCount, bool IsDue, DateTime ScheduledFor,
-        Guid? ParentId, bool HasRequest, byte[]? RequestPayload, NodeResultEnvelope? ParentResult);
+        Guid? ParentId, bool HasRequest, byte[]? RequestPayload, NodeResultEnvelope? ParentResult, int Retries, int[]? RetryIntervals, Guid RunId);
     private sealed record NodeControlRequest(TickerType TickerType, Guid TickerId, Guid AcquisitionToken, Guid DispatchId, Guid NodeEpoch, Guid ControlNonce);
     private sealed record NodeCancelAcknowledgement(string State, Guid ControlNonce, NodeIdentity Identity, NodeExecutionOutcome? Outcome);
     private sealed record NodeFinalizeAcknowledgement(string State, Guid ControlNonce, NodeIdentity Identity);
     private sealed record NodeFinalizeConflictAcknowledgement(string Error, Guid ControlNonce, NodeIdentity Identity);
     private sealed record NodeRejectedAcknowledgement(string Error, string State, NodeIdentity Identity);
-    private sealed record NodeExecutionOutcome(NodeIdentity Identity, Guid TickerId, Guid? AcquisitionToken, TickerStatus Status, string? ExceptionDetails, NodeResultEnvelope? ResultEnvelope);
+    private sealed record NodeExecutionOutcome(NodeIdentity Identity, Guid TickerId, Guid? AcquisitionToken, TickerStatus Status, string? ExceptionDetails, NodeResultEnvelope? ResultEnvelope, int? RetryCount);
     private enum NotStartedProof { None, Transient, Permanent }
     private sealed record NodeResultEnvelope(byte[] Payload, int EnvelopeVersion, string MediaType, string? ContractId, string? ContractType)
     {

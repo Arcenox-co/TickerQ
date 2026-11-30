@@ -69,6 +69,13 @@ public static class TickerProviderModelConventions
         modelBuilder.Model.FindEntityType(typeof(Entities.TickerQPromiseEntity))
             ?.FindProperty(nameof(Entities.TickerQPromiseEntity.StateJson))
             ?.SetColumnType("NCLOB");
+        modelBuilder.Model.FindEntityType(typeof(Entities.WorkerRunEntity))
+            ?.FindProperty(nameof(Entities.WorkerRunEntity.StateJson))
+            ?.SetColumnType("NCLOB");
+        // A script row carries sources and a version history, so it needs a large object column as well.
+        modelBuilder.Model.FindEntityType(typeof(Entities.TickerQScriptEntity))
+            ?.FindProperty(nameof(Entities.TickerQScriptEntity.StateJson))
+            ?.SetColumnType("NCLOB");
     }
 
     private static bool IsTickerQEntity(Type type)

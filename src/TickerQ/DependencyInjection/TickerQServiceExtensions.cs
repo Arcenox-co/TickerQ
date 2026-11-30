@@ -132,6 +132,10 @@ namespace TickerQ.DependencyInjection
             services.AddSingleton<TickerQInitializerHostedService>();
             services.AddHostedService(sp => sp.GetRequiredService<TickerQInitializerHostedService>());
 
+            // Packages whose functions come from the store (dashboard scripts) load them here: after the
+            // initializer built the registry and reconciled, before the scheduler acquires any work.
+            optionInstance.PostInitializerServiceAction?.Invoke(services);
+
             // Failure delivery remains optional. The Integrations package or an
             // application-owned notifier can replace this no-op registration.
             services.TryAddSingleton<ITickerQFailureNotifier, NoOpTickerQFailureNotifier>();

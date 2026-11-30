@@ -1,3 +1,4 @@
+import { FunctionLabel } from "@/components/cron/FunctionLabel";
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -40,7 +41,7 @@ export function ChainDeleteBehaviorControl({ ticker }: { ticker: TimeTickerFlatD
         confirmLabel="Save behavior" isPending={mutation.isPending}
         confirmDisabled={readOnly || behavior === current} onConfirm={save}>
         <div className="space-y-3">
-          <p className="break-all font-mono text-xs">{ticker.functionName}</p>
+          <p className="break-all font-mono text-xs"><FunctionLabel name={ticker.functionName} /></p>
           <Select value={behavior} onValueChange={(value) => setBehavior(value as ChainDeleteBehavior)} disabled={mutation.isPending}>
             <SelectTrigger aria-label="Chain deletion behavior" className="w-full"><SelectValue /></SelectTrigger>
             <SelectContent>

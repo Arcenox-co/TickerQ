@@ -6,6 +6,10 @@ namespace TickerQ.Utilities.DashboardDtos
     public class TimeTickerQueryFilter
     {
         public string FunctionName { get; set; }
+        /// <summary>Exact registered function key, including the worker qualifier for remote functions.</summary>
+        public string FunctionKey { get; set; }
+        /// <summary>Root function target. Null includes all nodes, an empty string selects scheduler functions, and a name selects that SDK worker.</summary>
+        public string WorkerName { get; set; }
         public TickerStatus[] Statuses { get; set; }
         public DateTime? ScheduledFrom { get; set; }
         public DateTime? ScheduledTo { get; set; }

@@ -13,6 +13,9 @@ export interface RemoteExecutionContext {
     parentId: string | null;
     type: TickerType;
     retryCount: number;
+    retries?: number;
+    retryIntervals?: number[];
+    runId?: string;
     isDue: boolean;
     scheduledFor: string;
     functionName: string;
@@ -77,6 +80,9 @@ export function normalizeExecutionContext(raw: Record<string, unknown>): RemoteE
         id: (get('id', 'Id') as string) ?? '',
         parentId: (get('parentId', 'ParentId') as string | null | undefined) ?? null,
         type: (get('type', 'Type') as TickerType) ?? 0,
+        retries: (get('retries', 'Retries') as number | undefined) ?? 0,
+        retryIntervals: (get('retryIntervals', 'RetryIntervals') as number[] | undefined) ?? [],
+        runId: (get('runId', 'RunId') as string | undefined) ?? executionId,
         retryCount: (get('retryCount', 'RetryCount') as number) ?? 0,
         isDue: (get('isDue', 'IsDue') as boolean) ?? false,
         scheduledFor: (get('scheduledFor', 'ScheduledFor') as string) ?? new Date().toISOString(),

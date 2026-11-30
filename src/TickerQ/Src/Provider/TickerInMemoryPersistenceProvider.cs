@@ -63,11 +63,14 @@ namespace TickerQ.Provider
             internal readonly object IntegrationLock = new();
             internal readonly object DefinitionsLock = new();
             internal readonly object PromisesLock = new();
+            internal readonly ConcurrentDictionary<string, WorkerRunRecord> WorkerRuns = new();
+            internal readonly object ScriptsLock = new();
             internal readonly object SchedulePoliciesLock = new();
             internal TickerQ.Utilities.Integrations.IntegrationSettingsRecord IntegrationSettings;
             internal TickerQ.Utilities.Integrations.IntegrationSettingsRecord IntegrationMonitoring;
             internal readonly Dictionary<Guid, SavedTickerDefinition> Definitions = new();
             internal readonly Dictionary<Guid, TickerPromiseStateRow> Promises = new();
+            internal readonly Dictionary<Guid, TickerQ.Utilities.Scripting.TickerScriptRow> Scripts = new();
             internal readonly Dictionary<Guid, SchedulePolicy> SchedulePolicies = new();
             internal readonly ConcurrentDictionary<string, TickerQ.Utilities.Cluster.TickerQNodeRecord> Nodes = new(StringComparer.Ordinal);
             internal readonly ConcurrentDictionary<Guid, TickerQ.Utilities.Cluster.TickerQControlCommand> ControlCommands = new();
@@ -181,6 +184,8 @@ namespace TickerQ.Provider
                         state.CronOccurrenceResults.Clear();
                         lock (state.DefinitionsLock) state.Definitions.Clear();
                         lock (state.PromisesLock) state.Promises.Clear();
+                        state.WorkerRuns.Clear();
+                        lock (state.ScriptsLock) state.Scripts.Clear();
                         state.ActivationEpoch = ActivationEpochState.PreEpoch;
                         state.ScopedActivationEpochs.Clear();
                     }
@@ -1217,6 +1222,10 @@ namespace TickerQ.Provider
 
         public Task<TimeTickerEntity> AcquireTimeTickerOnDemandAsync(
             Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireTimeTickerOnDemandWithRequestAsync(id, executionTime, null, cancellationToken);
+
+        public Task<TimeTickerEntity> AcquireTimeTickerOnDemandWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             return Task.FromResult(WriteGraph<TimeTickerEntity>(() =>
             {
@@ -1228,11 +1237,12 @@ namespace TickerQ.Provider
                                     (ticker.LockHolder == null || ticker.LockHolder == _lockHolder)) ||
                                    ticker.Status is TickerStatus.Done or TickerStatus.DueDone or
                                        TickerStatus.Failed or TickerStatus.Cancelled or TickerStatus.Skipped;
-                    if (!eligible)
+                    if (!eligible || (request != null && ticker.Function != request.Function))
                         return null;
 
                     var now = _clock.UtcNow;
                     var updated = CloneTicker(ticker);
+                    if (request != null) updated.Request = request.Payload.ToArray();
                     updated.ExecutionTime = executionTime;
                     updated.Status = TickerStatus.InProgress;
                     updated.LockHolder = _lockHolder;
@@ -1265,6 +1275,10 @@ namespace TickerQ.Provider
 
         public Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryAsync(
             Guid id, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireTimeTickerChainRetryWithRequestAsync(id, executionTime, null, cancellationToken);
+
+        public Task<TimeTickerChainRetryAcquisition<TTimeTicker>> AcquireTimeTickerChainRetryWithRequestAsync(
+            Guid id, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             return Task.FromResult(WriteGraph<TimeTickerChainRetryAcquisition<TTimeTicker>>(() =>
             {
@@ -1282,7 +1296,7 @@ namespace TickerQ.Provider
                 {
                     var now = _clock.UtcNow;
                     plan = TimeTickerChainRetryPlanner.Prepare(
-                        root, id, _lockHolder, executionTime, now, now.Add(_leaseDuration));
+                        root, id, _lockHolder, executionTime, now, now.Add(_leaseDuration), request);
                 }
                 catch (TickerValidatorException)
                 {
@@ -2562,6 +2576,7 @@ namespace TickerQ.Provider
             {
                 if (CronOccurrences.TryGetValue(tickerId, out var occurrence))
                 {
+                    if (occurrence.RequestOverride != null) return occurrence.RequestOverride;
                     if (occurrence.CronTicker != null)
                         return occurrence.CronTicker.Request;
 
@@ -3030,6 +3045,10 @@ namespace TickerQ.Provider
 
         public Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandAsync(
             Guid occurrenceId, DateTime executionTime, CancellationToken cancellationToken = default)
+            => AcquireCronOccurrenceOnDemandWithRequestAsync(occurrenceId, executionTime, null, cancellationToken);
+
+        public Task<CronTickerOccurrenceEntity<TCronTicker>> AcquireCronOccurrenceOnDemandWithRequestAsync(
+            Guid occurrenceId, DateTime executionTime, TickerRerunRequest request, CancellationToken cancellationToken)
         {
             return Task.FromResult(WriteGraph<CronTickerOccurrenceEntity<TCronTicker>>(() =>
             {
@@ -3064,6 +3083,11 @@ namespace TickerQ.Provider
                     updated.CronTicker = CronTickers.TryGetValue(updated.CronTickerId, out var cron)
                         ? cron
                         : null;
+                    if (request != null)
+                    {
+                        if (updated.CronTicker?.Function != request.Function) return null;
+                        updated.RequestOverride = request.Payload.ToArray();
+                    }
                     ClearProgress(updated);
                     if (!TryUpdateCronOccurrence(occurrenceId, updated, occurrence))
                         continue;
@@ -3414,6 +3438,7 @@ namespace TickerQ.Provider
             return new CronTickerOccurrenceEntity<TCronTicker>
             {
                 Id = occurrence.Id,
+                RequestOverride = occurrence.RequestOverride,
                 CronTicker = occurrence.CronTicker,
                 CronTickerId = occurrence.CronTickerId,
                 ChainRootId = occurrence.ChainRootId,

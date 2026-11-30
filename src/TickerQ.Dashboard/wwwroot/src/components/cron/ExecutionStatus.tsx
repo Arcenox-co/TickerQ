@@ -46,28 +46,28 @@ export function ExecutionStatus({
   return (
     <span
       className={cn(
-        "inline-flex w-max items-start gap-1.5 rounded-md px-2 py-1",
+        "inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md px-2 py-0.5 text-[10px] tabular-nums",
         state.color.bg,
         state.color.text
       )}
       title="Overall chain status. Progress counts finished jobs, including the root and all nested jobs. Open the chain to inspect individual jobs."
     >
-      <span className={cn("mt-1 h-1.5 w-1.5 shrink-0 rounded-full", state.color.dot)} />
-      <span className="flex min-w-0 flex-col items-start">
-        <span className="whitespace-nowrap text-[11px] font-medium tracking-wide uppercase">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", state.color.dot)} />
+        <span className="text-[11px] font-medium tracking-wide uppercase">
           {state.label}
         </span>
         {known && (
-          <span className="inline-flex items-center whitespace-nowrap text-[9px] font-normal leading-3 tracking-normal opacity-75">
-            <span className="tabular-nums" aria-label={`${summary.finishedCount} of ${summary.totalCount} jobs finished`}>
-              {summary.finishedCount}/{summary.totalCount}
-            </span>
-            {summary.failedCount > 0 && <span>· {summary.failedCount} failed</span>}
-            {summary.cancelledCount > 0 && <span>· {summary.cancelledCount} cancelled</span>}
-            {summary.skippedCount > 0 && <span>· {summary.skippedCount} skipped</span>}
+          <span className="opacity-75" aria-label={`${summary.finishedCount} of ${summary.totalCount} jobs finished`}>
+            {summary.finishedCount}/{summary.totalCount}
           </span>
         )}
       </span>
+      {known && <>
+        {summary.failedCount > 0 && <span className="whitespace-nowrap opacity-75">· {summary.failedCount} failed</span>}
+        {summary.cancelledCount > 0 && <span className="whitespace-nowrap opacity-75">· {summary.cancelledCount} cancelled</span>}
+        {summary.skippedCount > 0 && <span className="whitespace-nowrap opacity-75">· {summary.skippedCount} skipped</span>}
+      </>}
     </span>
   );
 }

@@ -14,6 +14,7 @@ using TickerQ.Dashboard.DependencyInjection;
 using TickerQ.DependencyInjection;
 using TickerQ.EntityFrameworkCore.DbContextFactory;
 using TickerQ.EntityFrameworkCore.DependencyInjection;
+using TickerQ.EntityFrameworkCore.Tests.Infrastructure.Conformance;
 using TickerQ.Utilities;
 using TickerQ.Tests.Shared.DashboardApi;
 
@@ -133,7 +134,8 @@ internal static class EndToEndHost
                     options.Scheduler?.Invoke(scheduler);
                 })
                 .AddOperationalStore(ef => ef
-                    .UseTickerQDbContext<TickerQDbContext>(db => db.UseNpgsql(connectionString))
+                    .UseTickerQDbContext<TickerQDbContext>(db =>
+                        RelationalConformanceTargets.Configure(db, RelationalConformanceTarget.PostgreSql, connectionString))
                     .SetSchema("ticker"));
             if (options.Dashboard)
                 tickerq.AddDashboard(dashboard => dashboard.AllowAnonymousDashboard());

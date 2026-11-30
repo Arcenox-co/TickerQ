@@ -1,3 +1,6 @@
+import { useFunctionNodeFilter } from "@/lib/function-node-filter";
+import { useFunctionText } from "@/lib/function-presentation";
+import { FunctionLabel, JobRowLabel } from "@/components/cron/FunctionLabel";
 import { ExecutionStatus } from "@/components/cron/ExecutionStatus";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -22,10 +25,13 @@ import {
 } from "@/lib/cron/execution-volume";
 import { LogsSidePanel } from "@/components/cron/LogsSidePanel";
 import { BulkActionBar } from "@/components/cron/BulkActionBar";
+import { JobRequestDialog } from "@/components/cron/JobRequestDialog";
+import type { JobRequestTarget } from "@/services/dashboard-api";
 import { ConfirmDialog } from "@/components/cron/ConfirmDialog";
 import { QueryErrorNotice } from "@/components/cron/QueryErrorNotice";
 import {
   useAllFunctions,
+  useRetryTimeTickerFromHere,
   useBulkRetryExecutions,
   useCronTickersGraph,
   useExecutions,
@@ -53,10 +59,12 @@ const RETRYABLE_STATUSES: TickerStatus[] = ["Failed", "Cancelled", "Skipped"];
 const executionKey = (row: ExecutionFlatDto) => `${row.type}:${row.id}`;
 
 export default function ExecutionsPage() {
+  const display = useFunctionText();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TickerStatus[]>([]);
   const [functionFilter, setFunctionFilter] = useState("");
+  const [nodeFilter, setNodeFilter] = useFunctionNodeFilter();
   const [page, setPage] = useState(1);
   const [activeRow, setActiveRow] = useState<ExecutionFlatDto | null>(null);
   const [retryTarget, setRetryTarget] = useState<ExecutionFlatDto | null>(null);
@@ -65,30 +73,32 @@ export default function ExecutionsPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, functionFilter]);
+  }, [search, statusFilter, functionFilter, nodeFilter]);
 
   // Selection is page-scoped: navigating or refiltering drops it so bulk
   // actions never operate on rows that are no longer visible.
   useEffect(() => {
     setSelected(new Set());
-  }, [page, search, statusFilter, functionFilter]);
+  }, [page, search, statusFilter, functionFilter, nodeFilter]);
 
   const filter: ExecutionQueryFilter = useMemo(
     () => ({
       statuses: statusFilter.length > 0 ? statusFilter : null,
-      functionName: functionFilter || null,
+      functionKey: functionFilter || null,
+      workerName: nodeFilter,
       search: search || null,
       pageNumber: page,
       pageSize: PAGE_SIZE,
       sortDescending: true,
     }),
-    [search, statusFilter, functionFilter, page]
+    [search, statusFilter, functionFilter, nodeFilter, page]
   );
 
   const listQuery = useExecutions(filter, activeRow != null);
   const data = listQuery.data;
   const readOnly = isReadOnly();
   const runTimeMutation = useRunTimeTicker();
+  const retryChainMutation = useRetryTimeTickerFromHere();
   const rerunCronOccurrenceMutation = useRerunCronOccurrence();
   const { data: timeGraph } = useTimeTickersGraph(7, 0);
   const { data: cronGraph } = useCronTickersGraph(7, 0);
@@ -124,27 +134,22 @@ export default function ExecutionsPage() {
     };
   }, [overall, items]);
 
-  const distinctFunctions = useMemo(
-    () => (allFns ?? []).map((f) => f.functionName),
-    [allFns]
-  );
 
   // Retry revives the selected persisted execution. Both time tickers and cron
   // occurrences keep their original IDs instead of adding duplicate records.
-  function handleRetryConfirm() {
+  async function handleRetryConfirm(target: JobRequestTarget) {
     const r = retryTarget;
     if (!r) return;
-    const opts = {
-      onSuccess: () =>
-        toast.success("Retry queued", { description: r.functionName }),
-      onError: (err: unknown) =>
-        toast.error("Failed to retry", {
-          description: err instanceof Error ? err.message : String(err),
-        }),
-      onSettled: () => setRetryTarget(null),
-    };
-    if (r.type === "TimeTicker") runTimeMutation.mutate(r.id, opts);
-    else if (r.cronTickerId) rerunCronOccurrenceMutation.mutate(r.id, opts);
+    try {
+      if (r.type === "CronOccurrence") await rerunCronOccurrenceMutation.mutateAsync(target);
+      else if (r.childCount > 0)
+        await retryChainMutation.mutateAsync(target);
+      else await runTimeMutation.mutateAsync(target);
+      toast.success("Retry queued", { description: display(r.functionName) });
+      setRetryTarget(null);
+    } catch (error) {
+      toast.error("Failed to retry", { description: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   const bulkRetryMutation = useBulkRetryExecutions();
@@ -185,16 +190,13 @@ export default function ExecutionsPage() {
   const columns = useMemo<ColumnDef<ExecutionFlatDto>[]>(
     () => [
       {
-        accessorKey: "id",
-        header: "ID",
+        accessorKey: "functionName",
+        header: "Function",
         cell: ({ row }) => (
-          <div className="flex items-center gap-1">
-            <span className="font-mono text-[11px]">
-              {row.original.id.slice(0, 12)}
-            </span>
+          <JobRowLabel name={row.original.functionName} id={row.original.id} chainWorkerFunctions={row.original.chainWorkerFunctions} idAction={
             <button
               type="button"
-              className="text-muted-foreground/60 hover:text-foreground"
+              className="shrink-0 text-muted-foreground/60 hover:text-foreground"
               onClick={(e) => {
                 e.stopPropagation();
                 void navigator.clipboard.writeText(row.original.id);
@@ -204,7 +206,7 @@ export default function ExecutionsPage() {
             >
               <Copy className="h-3 w-3" />
             </button>
-          </div>
+          } />
         ),
       },
       {
@@ -226,15 +228,6 @@ export default function ExecutionsPage() {
                 : undefined
             }
           />
-        ),
-      },
-      {
-        accessorKey: "functionName",
-        header: "Function",
-        cell: ({ row }) => (
-          <span className="font-mono text-[11px] font-medium">
-            {row.original.functionName}
-          </span>
         ),
       },
       {
@@ -331,15 +324,18 @@ export default function ExecutionsPage() {
           onStatusChange={setStatusFilter}
           functionFilter={functionFilter}
           onFunctionChange={setFunctionFilter}
-          functions={distinctFunctions}
+          functions={allFns ?? []}
+          nodeFilter={nodeFilter}
+          onNodeChange={setNodeFilter}
           onClear={() => {
             setStatusFilter([]);
             setFunctionFilter("");
+            setNodeFilter(null);
           }}
         />
       </div>
 
-      {(statusFilter.length > 0 || functionFilter) && (
+      {(statusFilter.length > 0 || functionFilter || nodeFilter !== null) && (
         <div className="flex items-center gap-2 flex-wrap">
           {statusFilter.length > 0 && (
             <FilterChip
@@ -347,6 +343,9 @@ export default function ExecutionsPage() {
               value={formatStatusLabels(statusFilter, true)}
               onRemove={() => setStatusFilter([])}
             />
+          )}
+          {nodeFilter !== null && (
+            <FilterChip label="Function node" value={nodeFilter || "Scheduler"} onRemove={() => setNodeFilter(null)} />
           )}
           {functionFilter && (
             <FilterChip
@@ -434,6 +433,7 @@ export default function ExecutionsPage() {
           displayedRow
             ? {
                 id: displayedRow.id,
+                kind: displayedRow.type === "TimeTicker" ? "time" : "cron-occurrence",
                 function: displayedRow.functionName,
                 status: displayedRow.status,
                 scheduledAt: displayedRow.scheduledFor,
@@ -468,7 +468,9 @@ export default function ExecutionsPage() {
         onConfirm={handleBulkRetryConfirm}
       />
 
-      <ConfirmDialog
+      <JobRequestDialog
+        id={retryTarget?.id ?? ""} functionName={retryTarget?.functionName ?? ""}
+        occurrence={retryTarget?.type === "CronOccurrence"} chainRootId={retryTarget?.chainRootId}
         open={!!retryTarget}
         onOpenChange={(open) => {
           if (!open) setRetryTarget(null);
@@ -480,7 +482,7 @@ export default function ExecutionsPage() {
             <>
               Runs{" "}
               <span className="font-mono font-semibold text-foreground">
-                {retryTarget.functionName}
+                <FunctionLabel name={retryTarget.functionName} />
               </span>{" "}
               again now.
             </>
@@ -488,7 +490,7 @@ export default function ExecutionsPage() {
             <>
               Runs cron occurrence{" "}
               <span className="font-mono font-semibold text-foreground">
-                {retryTarget.functionName}
+                <FunctionLabel name={retryTarget.functionName} />
               </span>{" "}
               again using its existing ID. Its previous status, result and progress
               are replaced; no new occurrence is created.
@@ -496,7 +498,7 @@ export default function ExecutionsPage() {
           ))
         }
         confirmLabel="Retry"
-        isPending={runTimeMutation.isPending || rerunCronOccurrenceMutation.isPending}
+        isPending={runTimeMutation.isPending || retryChainMutation.isPending || rerunCronOccurrenceMutation.isPending}
         onConfirm={handleRetryConfirm}
       />
     </div>

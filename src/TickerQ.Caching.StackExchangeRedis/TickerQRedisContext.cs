@@ -278,4 +278,6 @@ internal sealed class NodeHeartbeatPayload
 [JsonSerializable(typeof(SavedTickerDefinition[]))]
 [JsonSerializable(typeof(TickerPromiseStateRow))]
 [JsonSerializable(typeof(TickerPromiseStateRow[]))]
+[JsonSerializable(typeof(TickerQ.Utilities.Scripting.TickerScriptRow))]
+[JsonSerializable(typeof(TickerQ.Utilities.Scripting.TickerScriptRow[]))]
 internal partial class RedisContextJsonSerializerContext : JsonSerializerContext;
