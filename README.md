@@ -5,12 +5,12 @@
 </h1>
 
 <p align="center">
-  <strong>Background jobs and workflows for .NET</strong><br />
-  From a scheduled task to a recurring workflow. See every step along the way.
+  <strong>Job scheduling and workflows for .NET</strong><br />
+  Run C# jobs in your application and connect .NET, Node.js, and Python workers to the same scheduler.
 </p>
 
 <p align="center">
-  <a href="https://www.nuget.org/packages/TickerQ"><img src="https://img.shields.io/nuget/vpre/TickerQ.svg?style=flat-square" alt="NuGet version" /></a>
+  <a href="https://www.nuget.org/packages/TickerQ"><img src="https://img.shields.io/nuget/v/TickerQ.svg?style=flat-square" alt="Stable NuGet version" /></a>
   <a href="https://www.nuget.org/packages/TickerQ"><img src="https://img.shields.io/nuget/dt/TickerQ.svg?style=flat-square" alt="NuGet downloads" /></a>
   <a href="https://license.tickerq.net"><img src="https://img.shields.io/badge/license-source--available-334155?style=flat-square" alt="Source-available license" /></a>
   <a href="https://discord.gg/ZJemWvp9MK"><img src="https://img.shields.io/badge/discord-TickerQ-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord community" /></a>
@@ -18,7 +18,8 @@
 
 <p align="center">
   <a href="https://license.tickerq.net/register"><strong>Start for free</strong></a> ·
-  <a href="https://tickerq.net/docs/5.x">Documentation</a> ·
+  <a href="https://tickerq.net/docs/5.x/getting-started/quick-start">.NET quick start</a> ·
+  <a href="#worker-sdks">Worker SDKs</a> ·
   <a href="https://tickerq.net/docs/5.x/dashboard/tour">Explore the dashboard</a> ·
   <a href="https://license.tickerq.net/pricing">View plans</a> ·
   <a href="https://github.com/Arcenox-co/TickerQ/releases">Releases</a>
@@ -26,7 +27,7 @@
 
 ---
 
-**TickerQ brings scheduling, job chains, and execution visibility into your .NET application.** Run work on demand or on a schedule, coordinate dependent steps, and follow each execution through the dashboard. Use it for invoice processing, scheduled reports, data imports, notifications, and application maintenance.
+TickerQ runs in your .NET application. Schedule a C# function once or on a cron expression, build a workflow with sequential or parallel steps, and inspect each step’s logs, result, and retries in the dashboard. A workflow can combine local C# functions, SDK workers, and published JavaScript functions from the dashboard.
 
 > **Start for free.** Companies with annual consolidated gross revenue below **US$5 million** qualify for Community, including production use. Other eligible users include individuals, nonprofits, and education. [Check eligibility](#start-for-free) · [Get your license →](https://license.tickerq.net/register)
 
@@ -35,8 +36,20 @@
     <img src="docs/images/dashboard/overview.jpg" alt="TickerQ dashboard showing scheduler health, active nodes, execution statistics, recent jobs, and upcoming work" width="1200" />
   </a>
   <br />
-  <sub>The current 5.x dashboard running on a two-node documentation demo. Workspace and certificate identifiers are anonymized.</sub>
+  <sub>Scheduler health and execution history in a two-node documentation demo. Workspace and certificate identifiers are anonymized.</sub>
 </p>
+
+## Worker SDKs
+
+Run C# functions directly in the scheduler when they belong to the host application. To run a function in a separate service, enable `AddSdkWorkers` in your ASP.NET Core host with `TickerQ.RemoteExecutor` and a supported persistent store. Each worker opens an outbound gRPC connection and registers its functions. The scheduler owns the schedules and execution history. [Configure the host and worker credentials][workers]
+
+| Worker | Get the SDK | Runnable example |
+| --- | --- | --- |
+| .NET | [TickerQ.SDK on NuGet](https://www.nuget.org/packages/TickerQ.SDK) | [C# billing functions][dotnet-sample] |
+| Node.js | [@tickerq/sdk on npm](https://www.npmjs.com/package/@tickerq/sdk) | [JavaScript report worker][node-sample] |
+| Python | [Install `tickerq-sdk` from the checkout][python-sdk] | [Python analytics worker][python-sample] |
+
+**Try a cross-language workflow.** Start the sample scheduler and both workers with the same development key. In the dashboard, create a chain with `NodeReport` first and `Analytics.Report` as its child on success. Give both steps `{"name":"TickerQ"}`. Open the Python step’s result to see the Node.js greeting in `upstream_message`. [Start the scheduler and Node.js worker][run-sample] · [Start the Python worker][python-sdk]
 
 ## Why TickerQ
 
@@ -45,7 +58,7 @@
 - **Keep execution under control.** Set retries, priorities, per-host function concurrency, and cron overlap policies. Cancel pending work or request cooperative cancellation of a running job.
 - **Respect business calendars.** Reuse named, time-zone-aware schedule policies for work hours, closure dates, holidays, cron schedules, and one-time jobs.
 - **Catch work that never happened.** Promise in code that every row of a query, such as every paid order, gets a successful job within a time limit. TickerQ lists the rows that were never scheduled or never ran, for a person to fix or dismiss, or schedules them automatically. [Read the promises guide →](docs/promises.md)
-- **Write functions on the dashboard.** With the `TickerQ.Scripting` package, operators write JavaScript functions on the dashboard's Scripts page, validate and test them, and publish them. A published script is a function like any other: schedule it, put it on a cron, use it as a chain step. Scripts run in-process under time, statement and memory limits with no access to the CLR. [Read the scripting guide →](docs/scripting.md)
+- **Publish dashboard scripts.** With `TickerQ.Scripting`, operators can test a JavaScript function against a sample request and publish it. The function can then run as a one-time job, on a cron schedule, or as a workflow step. Scripts execute inside the .NET host under time, statement, and memory limits. Use the Node.js SDK for functions that need npm dependencies or their own deployment. [Read the scripting guide](docs/scripting.md)
 - **Control late work explicitly.** Run persisted work once, skip it after a per-job grace window, or catch up only the latest eligible cron slot after downtime.
 - **Commit jobs with business data.** Stage time jobs and cron schedules in the same EF Core transaction as your application changes.
 - **Choose your storage.** Use EF Core, MongoDB, or Redis for persistence, with in-memory storage for development.
@@ -64,7 +77,7 @@ Understand what is scheduled, what is running, and what needs attention from the
 
 - **Inspect each run:** live status, execution history, logs, results, and a visual view of job chains.
 - **Manage scheduled work:** create and edit jobs, trigger a run, pause cron schedules, and retry or cancel executions.
-- **Diagnose runtime issues:** review scheduler health, execution ownership, registered functions, and retention settings.
+- **Inspect scheduler replicas and SDK workers.** See which functions each node registered and filter job lists and executions by node.
 
 The optional **AI assistant** helps you explore jobs and logs in natural language and prepare jobs, schedules, schedule policies, or monitoring rules. It uses the model you configure, hosted with an API key or local without one, and shows where messages go. You review and confirm changes before they are applied.
 
@@ -187,6 +200,9 @@ Add the packages your application needs. Installation and configuration are cove
 | --- | --- |
 | [TickerQ](src/TickerQ) | Scheduling and job execution |
 | [TickerQ.Dashboard](src/TickerQ.Dashboard) | Management dashboard and optional AI assistant |
+| [TickerQ.RemoteExecutor](hub/remoteExecutor/TickerQ.RemoteExecutor) | gRPC endpoint for SDK workers in an ASP.NET Core host |
+| [TickerQ.SDK](hub/sdks/dotnet/TickerQ.SDK) | Run a .NET worker in a separate service |
+| [TickerQ.Scripting](src/TickerQ.Scripting) | Test and publish JavaScript workflow steps from the dashboard |
 | [TickerQ.EntityFrameworkCore](src/TickerQ.EntityFrameworkCore) | Relational storage through EF Core |
 | [TickerQ.MongoDB](src/TickerQ.MongoDB) | MongoDB persistence |
 | [TickerQ.Caching.StackExchangeRedis](src/TickerQ.Caching.StackExchangeRedis) | Redis persistence, caching, and coordination |
@@ -195,7 +211,7 @@ Add the packages your application needs. Installation and configuration are cove
 
 [Utilities](src/TickerQ.Utilities) and the [source generator](src/TickerQ.SourceGenerator) provide shared contracts and compile-time registration. Keep .NET packages on matching release versions.
 
-For centralized scheduling across applications, [TickerQ Hub](https://hub.tickerq.net) provides [.NET](hub/sdks/dotnet/TickerQ.SDK) and [JavaScript/TypeScript](hub/sdks/node) SDKs with [remote execution](hub/remoteExecutor/TickerQ.RemoteExecutor). Hub is a separate hosted service with its own terms.
+The [worker SDKs](#worker-sdks) connect directly to your own TickerQ host. [TickerQ Hub](https://hub.tickerq.net) is an optional hosted service for centralized scheduling across applications and has its own terms.
 
 ## Start for free
 
@@ -239,3 +255,10 @@ Older releases published under MIT or Apache 2.0 keep their original terms. [Thi
 ---
 
 Maintained by Arcenox with contributions from the [TickerQ community](https://github.com/Arcenox-co/TickerQ/graphs/contributors). Support ongoing development through [OpenCollective](https://opencollective.com/tickerq).
+
+[workers]: https://github.com/Arcenox-co/TickerQ/blob/main/docs/node-grpc-workers.md#core-configuration
+[run-sample]: https://github.com/Arcenox-co/TickerQ/blob/main/docs/node-grpc-workers.md#run-the-repository-sample
+[dotnet-sample]: https://github.com/Arcenox-co/TickerQ/blob/main/samples/TickerQ.Sample.DotNetGrpcWorker/BillingJobs.cs
+[node-sample]: https://github.com/Arcenox-co/TickerQ/blob/main/samples/TickerQ.Sample.NodeGrpc/worker.mjs
+[python-sdk]: https://github.com/Arcenox-co/TickerQ/blob/main/hub/sdks/python/README.md#run-the-sample
+[python-sample]: https://github.com/Arcenox-co/TickerQ/blob/main/samples/TickerQ.Sample.PythonGrpcWorker/worker.py
