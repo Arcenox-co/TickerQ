@@ -18,9 +18,9 @@
 
 <p align="center">
   <a href="https://license.tickerq.net/register"><strong>Start for free</strong></a> ·
-  <a href="https://tickerq.net/docs/5.x/getting-started/quick-start">.NET quick start</a> ·
+  <a href="https://tickerq.net/docs/getting-started/quick-start">.NET quick start</a> ·
   <a href="#worker-sdks">Worker SDKs</a> ·
-  <a href="https://tickerq.net/docs/5.x/dashboard/tour">Explore the dashboard</a> ·
+  <a href="https://tickerq.net/docs/dashboard/tour">Explore the dashboard</a> ·
   <a href="https://license.tickerq.net/pricing">View plans</a> ·
   <a href="https://github.com/Arcenox-co/TickerQ/releases">Releases</a>
 </p>
@@ -32,7 +32,7 @@ TickerQ runs in your .NET application. Schedule a C# function once or on a cron 
 > **Start for free.** Companies with annual consolidated gross revenue below **US$5 million** qualify for Community, including production use. Other eligible users include individuals, nonprofits, and education. [Check eligibility](#start-for-free) · [Get your license →](https://license.tickerq.net/register)
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/tour">
+  <a href="https://tickerq.net/docs/dashboard/tour">
     <img src="docs/images/dashboard/overview.jpg" alt="TickerQ dashboard showing scheduler health, active nodes, execution statistics, recent jobs, and upcoming work" width="1200" />
   </a>
   <br />
@@ -45,9 +45,9 @@ Run C# functions directly in the scheduler when they belong to the host applicat
 
 | Worker | Get the SDK | Quick start | Runnable example |
 | --- | --- | --- | --- |
-| .NET | [TickerQ.SDK on NuGet](https://www.nuget.org/packages/TickerQ.SDK) | [Run your first worker](https://tickerq.net/docs/5.x/workers/dotnet) | [C# billing functions][dotnet-sample] |
-| Node.js | [@tickerq/sdk on npm](https://www.npmjs.com/package/@tickerq/sdk) | [Run your first worker](https://tickerq.net/docs/5.x/workers/nodejs) | [JavaScript report worker][node-sample] |
-| Python | [`tickerq-sdk` on PyPI](https://pypi.org/project/tickerq-sdk/) | [Run your first worker](https://tickerq.net/docs/5.x/workers/python) | [Python analytics worker][python-sample] |
+| .NET | [TickerQ.SDK on NuGet](https://www.nuget.org/packages/TickerQ.SDK) | [Run your first worker](https://tickerq.net/docs/workers/dotnet) | [C# billing functions][dotnet-sample] |
+| Node.js | [@tickerq/sdk on npm](https://www.npmjs.com/package/@tickerq/sdk) | [Run your first worker](https://tickerq.net/docs/workers/nodejs) | [JavaScript report worker][node-sample] |
+| Python | [`tickerq-sdk` on PyPI](https://pypi.org/project/tickerq-sdk/) | [Run your first worker](https://tickerq.net/docs/workers/python) | [Python analytics worker][python-sample] |
 
 **Try a cross-language workflow.** Start the sample scheduler and both workers with the same development key. In the dashboard, create a chain with `NodeReport` first and `Analytics.Report` as its child on success. Give both steps `{"name":"TickerQ"}`. Open the Python step’s result to see the Node.js greeting in `upstream_message`. [Start the scheduler and Node.js worker][run-sample] · [Start the Python worker][python-sdk]
 
@@ -64,7 +64,7 @@ Run C# functions directly in the scheduler when they belong to the host applicat
 - **Choose your storage.** Use EF Core, MongoDB, or Redis for persistence, with in-memory storage for development.
 - **Run across application instances.** Coordinate workers through a shared operational store, isolate workloads with application namespaces, and recover interrupted work.
 
-For example, a daily invoice workflow can **prepare invoices → generate PDFs → send them to customers**, with retries and execution history for each step. [Explore recurring chains →](https://tickerq.net/docs/5.x/guides/recurring-chains)
+For example, a daily invoice workflow can **prepare invoices → generate PDFs → send them to customers**, with retries and execution history for each step. [Explore recurring chains →](https://tickerq.net/docs/guides/recurring-chains)
 
 Schedule policies add modern calendar rules without moving date logic into job handlers. A one-time
 job can reject, skip, or move to the next allowed instant, while cron schedules omit blocked
@@ -89,7 +89,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Workflow execution</strong> — follow parallel branches, conditions, outcomes, progress, and status</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/guides/job-chaining">
+  <a href="https://tickerq.net/docs/guides/job-chaining">
     <img src="docs/images/dashboard/workflow.jpg" alt="TickerQ workflow flowchart with a parallel group and conditional outcome jobs" width="1200" />
   </a>
 </p>
@@ -100,7 +100,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Visual workflow builder</strong> — create grouped branches and outcome steps without losing the job graph</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/saved-work">
+  <a href="https://tickerq.net/docs/dashboard/saved-work">
     <img src="docs/images/dashboard/workflow-builder.jpg" alt="TickerQ visual workflow builder with grouped parallel jobs and final outcome steps" width="1200" />
   </a>
 </p>
@@ -111,7 +111,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Execution details and logs</strong> — inspect lifecycle messages, retries, progress, errors, and application source frames</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/guides/execution-logs">
+  <a href="https://tickerq.net/docs/guides/execution-logs">
     <img src="docs/images/dashboard/execution-logs.jpg" alt="TickerQ execution details with database-backed lifecycle logs and application failure evidence" width="1200" />
   </a>
 </p>
@@ -122,7 +122,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Drafts and templates</strong> — keep unfinished work non-executable and reuse complete chain designs</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/saved-work">
+  <a href="https://tickerq.net/docs/dashboard/saved-work">
     <img src="docs/images/dashboard/saved-work.jpg" alt="TickerQ Saved Work page with a one-time draft and reusable chain templates" width="1200" />
   </a>
 </p>
@@ -133,7 +133,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Cluster nodes</strong> — compare replica health, capacity, queues, versions, and registered functions</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/clustering">
+  <a href="https://tickerq.net/docs/dashboard/clustering">
     <img src="docs/images/dashboard/nodes.jpg" alt="TickerQ Nodes page showing two healthy replicas with execution capacity, queues, and versions" width="1200" />
   </a>
 </p>
@@ -144,7 +144,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Schedule policies</strong> — define business hours, holidays, and maintenance windows once and combine them</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/guides/schedule-policies/business-calendars">
+  <a href="https://tickerq.net/docs/guides/schedule-policies/business-calendars">
     <img src="docs/images/dashboard/schedule-policies.jpg" alt="TickerQ Schedule Policies page with business hours, a maintenance window, and a composed payments policy" width="1200" />
   </a>
 </p>
@@ -155,7 +155,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>AI assistant</strong> — review diagnoses, repeated failure patterns, recoveries, and proposed actions</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/ai-assistant">
+  <a href="https://tickerq.net/docs/dashboard/ai-assistant">
     <img src="docs/images/dashboard/ai-operations.jpg" alt="TickerQ Assistant overview with investigations, recovery signals, and recent failures" width="1200" />
   </a>
 </p>
@@ -166,7 +166,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>AI chat</strong> — ask about runs in natural language and confirm proposed changes, with a hosted or local model</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/dashboard/ai-assistant">
+  <a href="https://tickerq.net/docs/dashboard/ai-assistant">
     <img src="docs/images/dashboard/ai-chat.jpg" alt="TickerQ AI chat with a proposed schedule policy and Confirm and Dismiss actions" width="1200" />
   </a>
 </p>
@@ -177,7 +177,7 @@ Select a view to expand its current dashboard screenshot.
 <summary><strong>Integrations and monitoring</strong> — configure Slack, Teams, webhooks, alert rules, and monitors</summary>
 
 <p align="center">
-  <a href="https://tickerq.net/docs/5.x/integrations">
+  <a href="https://tickerq.net/docs/integrations">
     <img src="docs/images/dashboard/integrations.jpg" alt="TickerQ Integrations page with Slack and custom webhook connections" width="1200" />
   </a>
 </p>
@@ -190,11 +190,11 @@ Connect **Slack**, **Microsoft Teams**, or a **custom webhook** with `TickerQ.In
 
 Set a daily completion deadline, detect repeated failures, or flag jobs that run too long. Enable recovery messages when a monitored issue clears. OpenTelemetry instrumentation connects execution traces to your existing observability tools.
 
-[Explore integrations and monitoring →](https://tickerq.net/docs/5.x/integrations)
+[Explore integrations and monitoring →](https://tickerq.net/docs/integrations)
 
 ## Packages
 
-Add the packages your application needs. Installation and configuration are covered in the [documentation](https://tickerq.net/docs/5.x).
+Add the packages your application needs. Installation and configuration are covered in the [documentation](https://tickerq.net/docs).
 
 | Package | Purpose |
 | --- | --- |
@@ -237,10 +237,10 @@ For client work, the client must qualify independently or hold a paid license. C
 
 ## Documentation and support
 
-Installation, configuration, and usage guides are available on the [documentation website](https://tickerq.net/docs/5.x).
+Installation, configuration, and usage guides are available on the [documentation website](https://tickerq.net/docs).
 
-- **Reference:** [Manager API](https://tickerq.net/docs/5.x/guides/managers) and [release notes](https://tickerq.net/docs/5.x/changelog).
-- **Deployment:** [reliability](https://tickerq.net/docs/5.x/guides/reliability), [storage upgrades](https://tickerq.net/docs/5.x/guides/storage-upgrade), and [dashboard security](https://tickerq.net/docs/5.x/dashboard/authentication).
+- **Reference:** [Manager API](https://tickerq.net/docs/guides/managers) and [release notes](https://tickerq.net/docs/changelog).
+- **Deployment:** [reliability](https://tickerq.net/docs/guides/reliability), [storage upgrades](https://tickerq.net/docs/guides/storage-upgrade), and [dashboard security](https://tickerq.net/docs/dashboard/authentication).
 - **Support:** [Discord community](https://discord.gg/ZJemWvp9MK) and [GitHub issues](https://github.com/Arcenox-co/TickerQ/issues).
 - **Contributions:** [contributing guide](CONTRIBUTING.md) and [CLA](CLA.md).
 
