@@ -2,6 +2,8 @@
 
 Node.js SDK for [TickerQ](https://tickerq.net) — connect your Node.js application directly to TickerQ Core over gRPC, or use TickerQ Hub for distributed job scheduling.
 
+[Run your first Node.js worker with @tickerq/sdk](https://tickerq.net/docs/5.x/workers/nodejs) to register a function and inspect its logs in the TickerQ dashboard.
+
 ## Installation
 
 ```bash

@@ -43,11 +43,11 @@ TickerQ runs in your .NET application. Schedule a C# function once or on a cron 
 
 Run C# functions directly in the scheduler when they belong to the host application. To run a function in a separate service, enable `AddSdkWorkers` in your ASP.NET Core host with `TickerQ.RemoteExecutor` and a supported persistent store. Each worker opens an outbound gRPC connection and registers its functions. The scheduler owns the schedules and execution history. [Configure the host and worker credentials][workers]
 
-| Worker | Get the SDK | Runnable example |
-| --- | --- | --- |
-| .NET | [TickerQ.SDK on NuGet](https://www.nuget.org/packages/TickerQ.SDK) | [C# billing functions][dotnet-sample] |
-| Node.js | [@tickerq/sdk on npm](https://www.npmjs.com/package/@tickerq/sdk) | [JavaScript report worker][node-sample] |
-| Python | [Install `tickerq-sdk` from the checkout][python-sdk] | [Python analytics worker][python-sample] |
+| Worker | Get the SDK | Quick start | Runnable example |
+| --- | --- | --- | --- |
+| .NET | [TickerQ.SDK on NuGet](https://www.nuget.org/packages/TickerQ.SDK) | [Run your first worker](https://tickerq.net/docs/5.x/workers/dotnet) | [C# billing functions][dotnet-sample] |
+| Node.js | [@tickerq/sdk on npm](https://www.npmjs.com/package/@tickerq/sdk) | [Run your first worker](https://tickerq.net/docs/5.x/workers/nodejs) | [JavaScript report worker][node-sample] |
+| Python | [`tickerq-sdk` on PyPI](https://pypi.org/project/tickerq-sdk/) | [Run your first worker](https://tickerq.net/docs/5.x/workers/python) | [Python analytics worker][python-sample] |
 
 **Try a cross-language workflow.** Start the sample scheduler and both workers with the same development key. In the dashboard, create a chain with `NodeReport` first and `Analytics.Report` as its child on success. Give both steps `{"name":"TickerQ"}`. Open the Python step’s result to see the Node.js greeting in `upstream_message`. [Start the scheduler and Node.js worker][run-sample] · [Start the Python worker][python-sdk]
 

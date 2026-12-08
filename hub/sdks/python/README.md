@@ -4,6 +4,8 @@ Run async Python jobs on a TickerQ application through its existing gRPC worker 
 Core holds the schedules and execution history. The worker opens an outbound connection using the
 API key configured with `AddSdkWorkers`.
 
+[Run your first Python worker with tickerq-sdk](https://tickerq.net/docs/5.x/workers/python) to install the package from PyPI, register a typed function, and see the result in the dashboard.
+
 ## Run the sample
 
 From the TickerQ repository root, install the SDK into an environment running Python 3.10 or later.
