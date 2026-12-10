@@ -1,4 +1,6 @@
+using Grpc.AspNetCore.Server;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TickerQ.RemoteExecutor.GrpcServices;
 using TickerQ.Utilities;
 using TickerQ.Utilities.Entities;
@@ -28,21 +30,30 @@ public static class DashboardGrpcServiceExtension
             // AddTickerRemoteExecutor (when wired) registers the same singleton
             // first; this branch only fires in the standalone-without-executor
             // case, which then has no Hub to source a signature from anyway.
-            var hasOptions = services.Any(d => d.ServiceType == typeof(TickerQRemoteExecutionOptions));
-            if (!hasOptions)
-            {
-                services.AddSingleton(new TickerQRemoteExecutionOptions());
-            }
-
-            services.AddGrpc(options =>
-            {
-                options.Interceptors.Add<DashboardAuthInterceptor>();
-            });
-            services.AddSingleton<DashboardAuthInterceptor>();
-            services.AddScoped<DashboardGrpcService<TTimeTicker, TCronTicker>>();
-            services.AddScoped<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>();
+            services.TryAddSingleton<TickerQRemoteExecutionOptions>();
+            services.AddHubManagementGrpc<TTimeTicker, TCronTicker>();
         };
 
         return tickerConfiguration;
+    }
+
+    internal static void AddHubManagementGrpc<TTimeTicker, TCronTicker>(this IServiceCollection services)
+        where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
+        where TCronTicker : CronTickerEntity, new()
+    {
+        static void RequireSignature(GrpcServiceOptions options)
+        {
+            if (!options.Interceptors.Any(i => i.Type == typeof(DashboardAuthInterceptor)))
+                options.Interceptors.Add<DashboardAuthInterceptor>();
+        }
+
+        services.AddGrpc()
+            .AddServiceOptions<DashboardGrpcService<TTimeTicker, TCronTicker>>(RequireSignature)
+            .AddServiceOptions<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>(RequireSignature)
+            .AddServiceOptions<HubWebhookGrpcService>(RequireSignature);
+        services.TryAddSingleton<DashboardAuthInterceptor>();
+        services.TryAddScoped<DashboardGrpcService<TTimeTicker, TCronTicker>>();
+        services.TryAddScoped<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>();
+        services.TryAddScoped<HubWebhookGrpcService>();
     }
 }
