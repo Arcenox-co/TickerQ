@@ -231,7 +231,7 @@ public class DashboardSecurityHardeningTests : IDisposable
 
         Assert.Equal(id.ToString("D"), TickerQNotificationHub.NormalizeCronGroupName(id.ToString("B")));
         Assert.Throws<Microsoft.AspNetCore.SignalR.HubException>(() =>
-            TickerQNotificationHub.NormalizeCronGroupName("operator-created-group"));
+            TickerQNotificationHub.NormalizeCronGroupName(TickerQNotificationHub.DashboardGroup));
     }
 
     [Fact]

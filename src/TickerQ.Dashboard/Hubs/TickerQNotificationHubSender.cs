@@ -28,6 +28,8 @@ namespace TickerQ.Dashboard.Hubs
         private int _deliveryFailureLogged;
         private static readonly TimeSpan TimeTickerUpdateDebounce = TimeSpan.FromMilliseconds(100);
 
+        private IClientProxy DashboardClients => _hubContext.Clients.Group(TickerQNotificationHub.DashboardGroup);
+
         public TickerQNotificationHubSender(
             IHubContext<TickerQNotificationHub> hubContext,
             ILogger<TickerQNotificationHubSender> logger)
@@ -38,37 +40,37 @@ namespace TickerQ.Dashboard.Hubs
         }
 
         public Task AddCronTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("AddCronTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("AddCronTickerNotification", id));
 
         public Task UpdateCronTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("UpdateCronTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("UpdateCronTickerNotification", id));
 
         public Task RemoveCronTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("RemoveCronTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("RemoveCronTickerNotification", id));
 
         public Task AddTimeTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("AddTimeTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("AddTimeTickerNotification", id));
 
         public Task AddTimeTickersBatchNotifyAsync()
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("AddTimeTickersBatchNotification"));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("AddTimeTickersBatchNotification"));
 
         public Task UpdateTimeTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("UpdateTimeTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("UpdateTimeTickerNotification", id));
 
         public Task RemoveTimeTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("RemoveTimeTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("RemoveTimeTickerNotification", id));
 
         public Task CanceledTickerNotifyAsync(Guid id)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("CanceledTickerNotification", id));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("CanceledTickerNotification", id));
 
         public Task PromisesChangedAsync()
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("PromisesChanged"));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("PromisesChanged"));
 
         public Task FunctionsChangedAsync()
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("FunctionsChanged"));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("FunctionsChanged"));
 
         public Task ScriptsChangedAsync()
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("ScriptsChanged"));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("ScriptsChanged"));
 
         public Task AddCronOccurrenceAsync(Guid groupId, Guid occurrenceId)
             => SendSafelyAsync(() => _hubContext.Clients.Group(groupId.ToString("D"))
@@ -81,7 +83,7 @@ namespace TickerQ.Dashboard.Hubs
         public void UpdateActiveThreads(string activeThreads)
         {
             var json = JsonSerializer.SerializeToElement(activeThreads, DashboardJsonSerializerContext.Default.String);
-            _ = SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("GetActiveThreadsNotification", json));
+            _ = SendSafelyAsync(() => DashboardClients.SendAsync("GetActiveThreadsNotification", json));
         }
 
         public void UpdateNextOccurrence(DateTime? nextOccurrence)
@@ -89,23 +91,24 @@ namespace TickerQ.Dashboard.Hubs
             // Null is a meaningful transition: it clears a previously visible
             // next occurrence after the last pending job is removed.
             var json = JsonSerializer.SerializeToElement(nextOccurrence, DashboardJsonSerializerContext.Default.NullableDateTime);
-            _ = SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("GetNextOccurrenceNotification", json));
+            _ = SendSafelyAsync(() => DashboardClients.SendAsync("GetNextOccurrenceNotification", json));
         }
 
         public void UpdateHostStatus(bool active)
         {
             var json = JsonSerializer.SerializeToElement(active, DashboardJsonSerializerContext.Default.Boolean);
-            _ = SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("GetHostStatusNotification", json));
+            _ = SendSafelyAsync(() => DashboardClients.SendAsync("GetHostStatusNotification", json));
         }
 
         public void UpdateHostException(string exceptionMessage)
         {
-            var json = JsonSerializer.SerializeToElement(exceptionMessage, DashboardJsonSerializerContext.Default.String);
-            _ = SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("UpdateHostExceptionNotification", json));
+            // The dashboard refetches host status. Keep the single string argument for existing clients.
+            var json = JsonSerializer.SerializeToElement("Check the scheduler host status for details.", DashboardJsonSerializerContext.Default.String);
+            _ = SendSafelyAsync(() => DashboardClients.SendAsync("UpdateHostExceptionNotification", json));
         }
 
         public Task UpdateNodeHeartBeatAsync(JsonElement nodeHeartBeat)
-            => SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("UpdateNodeHeartBeat", nodeHeartBeat));
+            => SendSafelyAsync(() => DashboardClients.SendAsync("UpdateNodeHeartBeat", nodeHeartBeat));
 
         public Task UpdateTimeTickerFromInternalFunctionContext<TTimeTicker>(InternalFunctionContext internalFunctionContext)
             where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
@@ -135,7 +138,7 @@ namespace TickerQ.Dashboard.Hubs
                 return;
 
             if (Volatile.Read(ref _disposed) == 0)
-                _ = SendSafelyAsync(() => _hubContext.Clients.All.SendAsync("UpdateTimeTickerNotification"));
+                _ = SendSafelyAsync(() => DashboardClients.SendAsync("UpdateTimeTickerNotification"));
         }
 
         public Task UpdateCronOccurrenceFromInternalFunctionContext<TCronTicker>(InternalFunctionContext internalFunctionContext)

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using TickerQ.BackgroundServices;
 using TickerQ.TickerQThreadPool;
 using TickerQ.Utilities;
@@ -406,6 +407,31 @@ public class TickerQSchedulerBackgroundServiceShutdownTests
             if (!stopTask.IsCompleted)
                 await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
             service.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SchedulerFault_ReportsSafeStatusToTheDashboard()
+    {
+        _internalManager.GetNextTickers(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("test provider diagnostic"));
+        var notice = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _executionContext.NotifyCoreAction += (value, action) =>
+        {
+            if (action == CoreNotifyActionType.NotifyHostExceptionMessage)
+                notice.TrySetResult((string)value);
+        };
+
+        using var service = CreateService();
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            Assert.Equal("The scheduler cycle failed and will retry. Check the server logs for details.",
+                await notice.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
         }
     }
 
