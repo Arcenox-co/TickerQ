@@ -117,7 +117,7 @@ namespace TickerQ.Licensing
             }
 
             if (envelope == null
-                || (envelope.SchemaVersion != 2 && envelope.SchemaVersion != 3 && envelope.SchemaVersion != 4)
+                || envelope.SchemaVersion is not (2 or 3 or 4 or 5)
                 || !string.Equals(envelope.Algorithm, "Ed25519", StringComparison.Ordinal))
                 return TickerQLicenseState.Invalid("unsupported certificate");
 
@@ -220,6 +220,7 @@ namespace TickerQ.Licensing
                         return "invalid evaluation term";
                     return null;
                 case (4, LicenseKind.Full):
+                case (5, LicenseKind.Full):
                     if (payload.Plan == LicensePlan.Community)
                         return "paid license must not be Community";
                     // The portal fixes coverage at payment confirmation and can issue or reissue a
@@ -228,7 +229,9 @@ namespace TickerQ.Licensing
                     // annual term policy is enforced by the issuer using its subscription records.
                     // The anchor limits contractual fallback rights, not active-term upgrades or runtime
                     // continuity. Validate its shape without treating a line match as proof of entitlement.
-                    if (!IsFunctionalMinorLine(payload.AnchoredMinorLine))
+                    if (payload.SchemaVersion == 5
+                        ? !string.Equals(payload.AnchoredMinorLine, "6.x", StringComparison.Ordinal)
+                        : !IsFunctionalMinorLine(payload.AnchoredMinorLine))
                         return "invalid anchored minor line";
                     return null;
                 default:
