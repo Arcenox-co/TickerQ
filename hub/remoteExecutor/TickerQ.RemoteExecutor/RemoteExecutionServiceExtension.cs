@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using TickerQ.RemoteExecutor.GrpcServices;
 using TickerQ.RemoteExecutor.Logging;
 using TickerQ.RemoteExecutor.TunnelClient;
 using TickerQ.RemoteExecutor.WorkerStream;
@@ -82,16 +81,7 @@ public static class RemoteExecutionServiceExtension
                 services.AddSingleton<TickerQ.Utilities.DashboardDtos.IWorkerNodeDirectory>(sp => sp.GetRequiredService<NodeWorkerManifestRegistry>());
             }
 
-            // gRPC server for Hub dashboard queries
-            services.AddGrpc(options =>
-            {
-                options.Interceptors.Add<DashboardAuthInterceptor>();
-            });
-            services.AddSingleton<DashboardAuthInterceptor>();
-            services.AddScoped<DashboardGrpcService<TTimeTicker, TCronTicker>>();
-            services.AddScoped<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>();
-            // Hub → scheduler webhook (resync, remove function) — replaces /webhooks/hub HTTP endpoint.
-            services.AddScoped<HubWebhookGrpcService>();
+            services.AddHubManagementGrpc<TTimeTicker, TCronTicker>();
 
             // Worker stream — single bidi gRPC SDK→Scheduler stream for both function dispatch
             // (Scheduler→SDK direction) and ticker CRUD/status (SDK→Scheduler direction).

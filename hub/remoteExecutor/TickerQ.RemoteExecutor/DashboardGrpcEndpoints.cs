@@ -1,3 +1,5 @@
+using Grpc.AspNetCore.Server;
+using Microsoft.Extensions.Options;
 using TickerQ.RemoteExecutor.GrpcServices;
 using TickerQ.RemoteExecutor.WorkerStream;
 using TickerQ.Utilities.Entities;
@@ -24,6 +26,9 @@ public static class DashboardGrpcEndpoints
         where TCronTicker : CronTickerEntity, new()
     {
         if (endpoints == null) throw new ArgumentNullException(nameof(endpoints));
+        RequireManagementAuth<DashboardGrpcService<TTimeTicker, TCronTicker>>(endpoints);
+        RequireManagementAuth<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>(endpoints);
+        RequireManagementAuth<HubWebhookGrpcService>(endpoints);
         endpoints.MapGrpcService<DashboardGrpcService<TTimeTicker, TCronTicker>>();
         endpoints.MapGrpcService<DashboardOperationGrpcService<TTimeTicker, TCronTicker>>();
         endpoints.MapGrpcService<HubWebhookGrpcService>();
@@ -31,5 +36,12 @@ public static class DashboardGrpcEndpoints
         // dispatch and ticker CRUD over a single bidi gRPC stream.
         endpoints.MapGrpcService<SchedulerWorkerServiceImpl<TTimeTicker, TCronTicker>>();
         return endpoints;
+    }
+
+    private static void RequireManagementAuth<TService>(IEndpointRouteBuilder endpoints) where TService : class
+    {
+        var options = endpoints.ServiceProvider.GetRequiredService<IOptions<GrpcServiceOptions<TService>>>().Value;
+        if (!options.Interceptors.Any(i => i.Type == typeof(DashboardAuthInterceptor)))
+            throw new InvalidOperationException("Register AddTickerRemoteExecutor or AddTickerDashboardGrpc for the same ticker types before mapping the Hub management services.");
     }
 }

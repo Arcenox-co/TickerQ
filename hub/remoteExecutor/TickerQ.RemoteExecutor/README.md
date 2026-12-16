@@ -1,5 +1,9 @@
 # TickerQ RemoteExecutor
 
+## Hub management gRPC authentication
+
+In hub mode, dashboard queries, dashboard operations, and hub webhooks require a valid Hub signature. These services return `Unauthenticated` until the scheduler receives its signing secret. A failed initial Hub connection leaves them unavailable. Worker streams authenticate during their own handshake. Applications that host additional gRPC services should configure authorization for those services separately.
+
 ## Node scheduler HTTP compatibility bridge
 
 TickerQ's modern RemoteExecutor uses Hub/gRPC for function registration, webhooks, and worker transport. The Node SDK still uses the historical signed HTTP scheduler-persistence calls. Hosts that run Node workers must opt into the narrow compatibility surface explicitly:

@@ -11,7 +11,7 @@ namespace TickerQ.RemoteExecutor.GrpcServices;
 /// dashboard requests. Clients must include:
 ///   - x-tickerq-signature : base64(HMAC-SHA256(secret, method + "\n" + timestamp))
 ///   - x-tickerq-timestamp : unix seconds
-/// No-op if <see cref="TickerQRemoteExecutionOptions.WebHookSignature"/> is empty.
+/// Management calls are rejected until the Hub supplies a signing secret.
 /// </summary>
 public sealed class DashboardAuthInterceptor : Interceptor
 {
@@ -66,18 +66,9 @@ public sealed class DashboardAuthInterceptor : Interceptor
 
     private void EnsureAuthorized(ServerCallContext context)
     {
-        // The worker stream authenticates inside the Hello handshake (HMAC over
-        // node_name+sdk_version+nonce+unix_seconds), not via per-call headers. Skip the
-        // header check for it — SchedulerWorkerServiceImpl validates Hello.HmacSignature
-        // before registering the stream. Method full name is
-        // "/tickerq.worker.v1.SchedulerWorkerService/OpenWorkerStream", so match the
-        // service name with its preceding '.' from the package qualifier.
-        if (context.Method != null && context.Method.Contains(".SchedulerWorkerService/", StringComparison.Ordinal))
-            return;
-
-        // Signature validation is opt-in: skip if no secret configured.
-        if (string.IsNullOrWhiteSpace(_options.WebHookSignature))
-            return;
+        var secret = _options.WebHookSignature;
+        if (string.IsNullOrWhiteSpace(secret))
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "Hub signing secret is unavailable"));
 
         var signature = GetHeader(context, SignatureHeader);
         var timestamp = GetHeader(context, TimestampHeader);
@@ -89,7 +80,7 @@ public sealed class DashboardAuthInterceptor : Interceptor
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Invalid timestamp"));
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (Math.Abs(now - ts) > MaxSkewSeconds)
+        if (ts < now - MaxSkewSeconds || ts > now + MaxSkewSeconds)
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Timestamp outside allowed skew"));
 
         byte[] received;
@@ -104,7 +95,7 @@ public sealed class DashboardAuthInterceptor : Interceptor
 
         // Payload = grpc method full name + "\n" + timestamp
         var payload = Encoding.UTF8.GetBytes($"{context.Method}\n{timestamp}");
-        var key = Encoding.UTF8.GetBytes(_options.WebHookSignature);
+        var key = Encoding.UTF8.GetBytes(secret);
         var expected = HMACSHA256.HashData(key, payload);
 
         if (expected.Length != received.Length ||
