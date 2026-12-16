@@ -12,12 +12,27 @@ using TickerQ.Utilities.Infrastructure;
 
 namespace TickerQ.EntityFrameworkCore.Infrastructure;
 
-internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker, TCronTicker>
+internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker, TCronTicker> : ITimeTickerWakeupProbe
     where TDbContext : DbContext
     where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
     where TCronTicker : CronTickerEntity, new()
 {
     public bool SupportsClusterControl => true;
+
+    async Task<DateTime?> ITimeTickerWakeupProbe.FindUnclaimedTimeTickerAsync(
+        DateTime throughUtc, CancellationToken cancellationToken)
+    {
+        using var session = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        // Project only an indexed timestamp. Ownership, activation and generation checks stay
+        // in normal acquisition. In particular, never wake a peer for an already claimed batch.
+        return await session.Context.Set<TTimeTicker>().AsNoTracking()
+            .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.ParentId == null &&
+                        (x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued) &&
+                        x.LockedAt == null && x.ExecutionTime <= throughUtc)
+            .OrderBy(x => x.ExecutionTime)
+            .Select(x => x.ExecutionTime)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task UpsertNodeAsync(TickerQNodeRecord node, CancellationToken cancellationToken = default)
     {

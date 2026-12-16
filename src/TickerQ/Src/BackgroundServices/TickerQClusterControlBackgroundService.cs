@@ -20,7 +20,8 @@ internal sealed class TickerQClusterControlBackgroundService<TTimeTicker, TCronT
     ITickerQHostScheduler hostScheduler,
     SchedulerOptionsBuilder options,
     ITickerClock clock,
-    ILogger<TickerQClusterControlBackgroundService<TTimeTicker, TCronTicker>> logger) : TickerQBackgroundService(logger)
+    ILogger<TickerQClusterControlBackgroundService<TTimeTicker, TCronTicker>> logger,
+    TickerExecutionContext executionContext) : TickerQBackgroundService(logger)
     where TTimeTicker : TimeTickerEntity<TTimeTicker>, new()
     where TCronTicker : CronTickerEntity, new()
 {
@@ -32,6 +33,7 @@ internal sealed class TickerQClusterControlBackgroundService<TTimeTicker, TCronT
     private readonly string _nodeKey = TickerQClusterIdentity.NodeKey(options.ExecutionOwnerId);
     private DateTime _nextHeartbeatUtc;
     private DateTime _nextPruneUtc;
+    private DateTime _nextWorkProbeUtc;
     // The first heartbeat is written before the scheduler starts, and Stop/Start from the Dashboard
     // changes it between heartbeats; a change is reported at the next poll, not the next heartbeat.
     private bool _reportedRunning;
@@ -60,6 +62,7 @@ internal sealed class TickerQClusterControlBackgroundService<TTimeTicker, TCronT
                         .ConfigureAwait(false);
                     _nextPruneUtc = now.AddMinutes(10);
                 }
+                await CheckForRemoteWorkAsync(now, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception exception)
@@ -68,6 +71,24 @@ internal sealed class TickerQClusterControlBackgroundService<TTimeTicker, TCronT
             }
             await Task.Delay(PollInterval, stoppingToken).ConfigureAwait(false);
         }
+    }
+
+    internal async Task CheckForRemoteWorkAsync(DateTime now, CancellationToken cancellationToken)
+    {
+        if (store is not ITimeTickerWakeupProbe probe || !hostScheduler.IsRunning || now < _nextWorkProbeUtc)
+            return;
+
+        // An idle scheduler can sleep until tomorrow. A write through another process only
+        // notifies that process, so use the cluster poll to look one discovery interval ahead.
+        var interval = options.MinPollingInterval > PollInterval ? options.MinPollingInterval : PollInterval;
+        var through = now + interval;
+        bool NeedsWakeup() => executionContext.GetNextPlannedOccurrence() is not { } next || next > through;
+        if (!NeedsWakeup()) return;
+
+        _nextWorkProbeUtc = through;
+        var due = await probe.FindUnclaimedTimeTickerAsync(through, cancellationToken).ConfigureAwait(false);
+        if (due.HasValue && hostScheduler.IsRunning && NeedsWakeup())
+            hostScheduler.RestartIfNeeded(due);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)

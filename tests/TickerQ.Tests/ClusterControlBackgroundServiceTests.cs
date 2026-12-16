@@ -13,6 +13,42 @@ namespace TickerQ.Tests;
 public sealed class ClusterControlBackgroundServiceTests
 {
     [Fact]
+    public async Task Remote_work_wakes_a_sleeping_scheduler_without_restarting_an_imminent_batch()
+    {
+        var now = DateTime.UtcNow;
+        var store = Substitute.For<ITickerPersistenceProvider<TimeTickerEntity, CronTickerEntity>, ITimeTickerWakeupProbe>();
+        var probe = (ITimeTickerWakeupProbe)store;
+        var scheduler = Substitute.For<ITickerQHostScheduler>();
+        var context = new TickerExecutionContext();
+        var options = new SchedulerOptionsBuilder { MinPollingInterval = TimeSpan.FromSeconds(3) };
+        using var service = Service(store, options, now, scheduler, context);
+        var due = now.AddSeconds(2);
+        probe.FindUnclaimedTimeTickerAsync(now.AddSeconds(3), Arg.Any<CancellationToken>()).Returns(due);
+
+        await service.CheckForRemoteWorkAsync(now, default);
+        scheduler.IsRunning.Returns(true);
+        context.SetNextPlannedOccurrence(now.AddSeconds(1));
+        await service.CheckForRemoteWorkAsync(now, default);
+        await probe.DidNotReceiveWithAnyArgs().FindUnclaimedTimeTickerAsync(default, default);
+
+        context.SetNextPlannedOccurrence(null);
+        await service.CheckForRemoteWorkAsync(now, default);
+        await service.CheckForRemoteWorkAsync(now.AddSeconds(1), default);
+        await probe.ReceivedWithAnyArgs(1).FindUnclaimedTimeTickerAsync(default, default);
+        scheduler.Received(1).RestartIfNeeded(due);
+
+        // Local discovery or shutdown may win the race while the store query is in flight.
+        context.SetNextPlannedOccurrence(now.AddHours(1));
+        probe.FindUnclaimedTimeTickerAsync(now.AddSeconds(6), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            context.SetNextPlannedOccurrence(now.AddSeconds(4));
+            return now.AddSeconds(5);
+        });
+        await service.CheckForRemoteWorkAsync(now.AddSeconds(3), default);
+        scheduler.ReceivedWithAnyArgs(1).RestartIfNeeded(default);
+    }
+
+    [Fact]
     public async Task Command_stays_pending_during_the_persisted_to_local_queue_handoff()
     {
         var now = new DateTime(2026, 10, 20, 12, 0, 0, DateTimeKind.Utc);
@@ -124,13 +160,15 @@ public sealed class ClusterControlBackgroundServiceTests
 
     private static TickerQClusterControlBackgroundService<TimeTickerEntity, CronTickerEntity> Service(
         ITickerPersistenceProvider<TimeTickerEntity, CronTickerEntity> store,
-        SchedulerOptionsBuilder options, DateTime now, ITickerQHostScheduler scheduler = null)
+        SchedulerOptionsBuilder options, DateTime now, ITickerQHostScheduler scheduler = null,
+        TickerExecutionContext executionContext = null)
     {
         var clock = Substitute.For<ITickerClock>();
         clock.UtcNow.Returns(now);
         return new TickerQClusterControlBackgroundService<TimeTickerEntity, CronTickerEntity>(
             store, Substitute.For<ITickerQTaskScheduler>(), scheduler ?? Substitute.For<ITickerQHostScheduler>(),
             options, clock,
-            NullLogger<TickerQClusterControlBackgroundService<TimeTickerEntity, CronTickerEntity>>.Instance);
+            NullLogger<TickerQClusterControlBackgroundService<TimeTickerEntity, CronTickerEntity>>.Instance,
+            executionContext ?? new TickerExecutionContext());
     }
 }

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TickerQ.EntityFrameworkCore.Entities;
+using TickerQ.EntityFrameworkCore.Infrastructure;
 using TickerQ.Utilities;
 using TickerQ.Utilities.Entities;
 using TickerQ.Utilities.Enums;
@@ -64,6 +65,49 @@ public sealed class EfReconciliationActivationEpochTests : IAsyncDisposable
         redis.HasRedisConnection.Returns(false);
         _schedulerOptions.BindRuntimeActivationScope("ef-reconciliation-tests", 1, true);
         _provider = new TestableProvider(_services, clock, _schedulerOptions, redis);
+    }
+
+    [Fact]
+    public async Task Activation_and_data_migrations_work_with_a_retrying_execution_strategy()
+    {
+        var options = new DbContextOptionsBuilder<TestTickerQDbContext>(_options)
+            .ReplaceService<IExecutionStrategyFactory, RetryableAdmissionExecutionStrategyFactory>()
+            .Options;
+        await using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<TestTickerQDbContext>>(new NonPooledTestTickerQDbContextFactory(options))
+            .BuildServiceProvider();
+        var clock = Substitute.For<ITickerClock>();
+        clock.UtcNow.Returns(_ => DateTime.UtcNow);
+        var provider = new TestableProvider(services, clock, _schedulerOptions, Substitute.For<ITickerQRedisContext>());
+        var scope = new ReconciliationActivationScope("ef-reconciliation-tests");
+
+        var begin = await provider.BeginReconciliationActivationEpochAsync(scope, 1, "m1:initial");
+        Assert.Equal(ActivationEpochPhase.Activating, begin.Phase);
+        await using var context = new TestTickerQDbContext(options);
+        // Only the configured EF strategy recognizes this fault. A failed attempt must
+        // leave no tracked migration state, and a second startup must see the checkpoint.
+        var attempts = new List<Guid>();
+        var migration = Substitute.For<ITickerQDataMigration>();
+        migration.MigrationId.Returns("test-migration");
+        migration.TargetDataVersion.Returns(1);
+        migration.ApplyAsync(Arg.Any<DbContext>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var attempt = call.Arg<DbContext>();
+            Assert.NotNull(attempt.Database.CurrentTransaction);
+            attempts.Add(attempt.ContextId.InstanceId);
+            return attempts.Count == 1 ? Task.FromException(new RetryableAdmissionTestException()) : Task.CompletedTask;
+        });
+        var pipeline = new EfCoreDataMigrationPipeline([migration], scope.RuntimePartition);
+        await pipeline.RunAsync(context);
+        Assert.Equal(2, attempts.Distinct().Count());
+        await pipeline.RunAsync(context);
+        Assert.Equal(2, attempts.Count);
+
+        await provider.AdvanceReconciliationCheckpointAsync(scope, 1, "01-bootstrap-complete");
+        Assert.True((await provider.CommitReconciliationActivationEpochAsync(scope, 1)).IsActivatedFor(1));
+        var replay = await provider.BeginReconciliationActivationEpochAsync(scope, 1, "m1:initial");
+        Assert.True(replay.IsActivatedFor(1));
+        Assert.Equal("01-bootstrap-complete", replay.Checkpoint);
     }
 
     [Fact]

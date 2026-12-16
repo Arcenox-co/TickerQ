@@ -9,6 +9,12 @@ using TickerQ.Utilities.Enums;
 
 namespace TickerQ.Utilities.Cluster;
 
+/// <summary>A read-only hint for schedulers whose local notifications cannot see remote inserts.</summary>
+internal interface ITimeTickerWakeupProbe
+{
+    Task<DateTime?> FindUnclaimedTimeTickerAsync(DateTime throughUtc, CancellationToken cancellationToken);
+}
+
 public sealed class TickerQNodeRecord
 {
     public string NodeKey { get; set; } = "";

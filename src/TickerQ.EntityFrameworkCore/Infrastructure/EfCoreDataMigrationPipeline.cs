@@ -98,20 +98,26 @@ public sealed class EfCoreDataMigrationPipeline
 
             await ProveProfessionalSchemaAsync(context, cancellationToken).ConfigureAwait(false);
 
+            var strategy = context.Database.CreateExecutionStrategy();
             const int maxAttempts = 16;
             for (var attempt = 0; ; attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    await using var attemptContext = await attemptContextFactory(cancellationToken)
-                        .ConfigureAwait(false);
-                    if (ReferenceEquals(attemptContext, context))
-                        throw new InvalidOperationException(
-                            "TickerQ data migration attempts require a fresh DbContext instance.");
-                    await RunAttemptAsync(attemptContext, cancellationToken).ConfigureAwait(false);
+                    // The migration and its checkpoint must retry together, with no tracked
+                    // entities left over from the transaction that failed.
+                    await strategy.ExecuteAsync(async ct =>
+                    {
+                        await using var attemptContext = await attemptContextFactory(ct).ConfigureAwait(false);
+                        if (ReferenceEquals(attemptContext, context))
+                            throw new InvalidOperationException(
+                                "TickerQ data migration attempts require a fresh DbContext instance.");
+                        await RunAttemptAsync(attemptContext, ct).ConfigureAwait(false);
+                    }, cancellationToken).ConfigureAwait(false);
                     return;
                 }
+                catch (RetryLimitExceededException) { throw; }
                 catch (DbUpdateConcurrencyException) when (attempt + 1 < maxAttempts) { }
                 catch (DbUpdateException) when (attempt + 1 < maxAttempts) { }
                 catch (Exception ex) when (attempt + 1 < maxAttempts &&
