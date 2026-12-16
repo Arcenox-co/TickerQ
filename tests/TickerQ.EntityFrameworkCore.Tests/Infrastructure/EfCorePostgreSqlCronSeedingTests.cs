@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -14,6 +16,83 @@ namespace TickerQ.EntityFrameworkCore.Tests.Infrastructure;
 [Collection("PostgreSql MVCC")]
 public sealed class EfCorePostgreSqlCronSeedingTests(ITestOutputHelper output)
 {
+    [PostgreSqlRaceFact]
+    public async Task EmptyRecoveryScans_DoNotConflictWithCronPublication()
+    {
+        await using var postgres = new PostgreSqlBuilder("postgres:16-alpine")
+            .WithDatabase("tickerq_recovery")
+            .WithUsername("postgres").WithPassword("postgres").Build();
+        await postgres.StartAsync();
+        var overlap = new AdmissionOverlapInterceptor();
+        var options = new DbContextOptionsBuilder<TestTickerQDbContext>()
+            .UseNpgsql(postgres.GetConnectionString()).AddInterceptors(overlap).Options;
+        await using var db = new TestTickerQDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        await using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<TestTickerQDbContext>>(new PooledDbContextFactory<TestTickerQDbContext>(options))
+            .BuildServiceProvider();
+        var scheduler = new SchedulerOptionsBuilder();
+        scheduler.BindRuntimeActivationScope("recovery", 1, true);
+        var clock = Substitute.For<ITickerClock>();
+        var now = DateTime.UtcNow;
+        clock.UtcNow.Returns(now);
+        var provider = new TestableProvider(services, clock, scheduler, Substitute.For<ITickerQRedisContext>());
+        await provider.BeginReconciliationActivationEpochAsync(1);
+        await provider.CommitReconciliationActivationEpochAsync(1);
+        var cron = new CronTickerEntity
+        {
+            Id = Guid.NewGuid(), Function = "cron", Expression = "* * * * *", Request = [],
+            CreatedAt = now, UpdatedAt = now
+        };
+        Assert.Equal(1, await provider.InsertCronTickers([cron], CancellationToken.None));
+
+        // Run both scans after publication has read its serializable snapshot, before its
+        // admission write. Even a successful retry would otherwise log a failed EF command.
+        overlap.BeforeAdmissionWrite = async ct =>
+        {
+            await foreach (var _ in provider.QueueTimedOutTimeTickers(ct))
+                Assert.Fail("Unexpected overdue time ticker.");
+            await foreach (var _ in provider.QueueTimedOutCronTickerOccurrences(ct))
+                Assert.Fail("Unexpected overdue cron occurrence.");
+        };
+        var item = new InternalManagerContext(cron.Id)
+        {
+            FunctionName = cron.Function, Expression = cron.Expression, DefinitionRevision = cron.DefinitionRevision
+        };
+        var published = new List<Guid>();
+        await foreach (var row in provider.QueueCronTickerOccurrences((now, [item])))
+            published.Add(row.Id);
+
+        Assert.Null(overlap.BeforeAdmissionWrite);
+        Assert.Equal(0, overlap.SerializationFailures);
+        var stored = await db.Set<CronTickerOccurrenceEntity<CronTickerEntity>>().SingleAsync();
+        Assert.Equal(Assert.Single(published), stored.Id);
+    }
+
+    private sealed class AdmissionOverlapInterceptor : DbCommandInterceptor
+    {
+        internal Func<CancellationToken, Task>? BeforeAdmissionWrite { get; set; }
+        internal int SerializationFailures { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (BeforeAdmissionWrite is { } scan && command.CommandText.Contains("TickerQStoreMetadata"))
+            {
+                BeforeAdmissionWrite = null;
+                await scan(ct);
+            }
+            return result;
+        }
+
+        public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData eventData, CancellationToken ct = default)
+        {
+            if (eventData.Exception is DbException { SqlState: "40001" })
+                SerializationFailures++;
+            return Task.CompletedTask;
+        }
+    }
+
     [PostgreSqlRaceFact]
     public async Task GraphMutations_RecoverFromConcurrentSentinelWrites_WithAndWithoutProviderRetries()
     {
