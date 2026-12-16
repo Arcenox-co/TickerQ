@@ -532,6 +532,27 @@ public sealed class EfReconciliationActivationEpochTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Empty_recovery_scans_skip_admission_even_with_future_and_other_partition_work()
+    {
+        await _provider.BeginReconciliationActivationEpochAsync(1);
+        await _provider.CommitReconciliationActivationEpochAsync(1);
+        await SeedRunnableTimeTickerAsync(TimeSpan.FromMinutes(1));
+        await SeedRunnableOccurrenceAsync(TimeSpan.FromMinutes(1));
+        await SeedRunnableTimeTickerAsync(TimeSpan.FromMinutes(-1), "another-app");
+        await SeedRunnableOccurrenceAsync(TimeSpan.FromMinutes(-1), "another-app");
+
+        var attempts = 0;
+        _provider.RunnableAdmissionContextCreatedForTest = _ => attempts++;
+
+        await foreach (var _ in _provider.QueueTimedOutTimeTickers(CancellationToken.None))
+            Assert.Fail("No time ticker is overdue in this partition.");
+        await foreach (var _ in _provider.QueueTimedOutCronTickerOccurrences())
+            Assert.Fail("No cron occurrence is overdue in this partition.");
+
+        Assert.Equal(0, attempts);
+    }
+
+    [Fact]
     public async Task Activation_transition_and_timed_out_time_acquisition_share_one_serializable_admission_boundary()
     {
         await SeedRunnableTimeTickerAsync(TimeSpan.FromSeconds(-2));

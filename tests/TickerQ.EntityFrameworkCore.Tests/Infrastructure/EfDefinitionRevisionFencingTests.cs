@@ -146,6 +146,24 @@ public sealed class EfDefinitionRevisionFencingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TimedOutRecovery_QuarantinesFutureStaleOccurrenceEvenWithNothingOverdue()
+    {
+        var cron = Cron(2);
+        await _provider.InsertCronTickers([cron], CancellationToken.None);
+        var pending = Occurrence(cron.Id, 1, _now.AddMinutes(1));
+        var leased = Occurrence(cron.Id, 1, _now.AddMinutes(2));
+        leased.LeaseUntil = _now.AddMinutes(1);
+        await SeedRaw(pending, leased);
+
+        Assert.Empty(await ToListAsync(_provider.QueueTimedOutCronTickerOccurrences()));
+
+        await using var verify = new TestTickerQDbContext(_options);
+        var rows = verify.Set<CronTickerOccurrenceEntity<CronTickerEntity>>();
+        Assert.Equal(TickerStatus.Skipped, (await rows.SingleAsync(x => x.Id == pending.Id)).Status);
+        Assert.Equal(TickerStatus.Idle, (await rows.SingleAsync(x => x.Id == leased.Id)).Status);
+    }
+
+    [Fact]
     public async Task StaleOccurrence_IsRejectedByDiscoveryQueueImmediateTransitionAndTimedOutRecovery()
     {
         var cron = Cron(2);

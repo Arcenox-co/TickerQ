@@ -1447,20 +1447,33 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
         foreach (var ticker in queued) yield return ticker;
     }
 
+    private IQueryable<TTimeTicker> OverdueTimeTickers(TDbContext dbContext, DateTime now)
+    {
+        var threshold = now.AddSeconds(-1);
+        return dbContext.Set<TTimeTicker>().AsNoTracking()
+            .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.ExecutionTime != null)
+            .Where(x => x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued)
+            .Where(x => x.ExecutionTime <= threshold);
+    }
+
     public async IAsyncEnumerable<TimeTickerEntity> QueueTimedOutTimeTickers([EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // An idle scan must not write the graph or activation rows shared with job starts.
+        // If work exists, re-read it under both locks on every transaction attempt.
+        using (var probe = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await OverdueTimeTickers(probe.Context, _clock.UtcNow)
+                    .ExistsAsync(cancellationToken).ConfigureAwait(false))
+                yield break;
+        }
+
         var acquired = await ExecuteTimeTickerGraphMutationAsync(true,
             new List<TimeTickerEntity>(), async (dbContext, ct) =>
         {
             var context = dbContext.Set<TTimeTicker>();
             var now = _clock.UtcNow;
-            var fallbackThreshold = now.AddSeconds(-1);  // Recover overdue work missed by normal scheduling.
             var result = new List<TimeTickerEntity>();
-            var timeTickersToUpdate = await context
-                .AsNoTracking()
-                .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.ExecutionTime != null)
-                .Where(x => x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued)
-                .Where(x => x.ExecutionTime <= fallbackThreshold)  // Only tasks older than 1 second
+            var timeTickersToUpdate = await OverdueTimeTickers(dbContext, now)
                 .Include(x => x.Children.Where(y => y.ExecutionTime == null))
                 .Select(MappingExtensions.ForQueueTimeTickers<TTimeTicker>())
                 .OrderBy(x => x.ExecutionTime).ThenBy(x => x.Id).Take(_schedulerOptions.FallbackBatchSize)
@@ -2840,14 +2853,42 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
             .ConfigureAwait(false);
     }
     
+    private IQueryable<CronTickerOccurrenceEntity<TCronTicker>> OverdueCronOccurrences(TDbContext dbContext, DateTime now)
+    {
+        var threshold = now.AddSeconds(-1);
+        return dbContext.Set<CronTickerOccurrenceEntity<TCronTicker>>().AsNoTracking()
+            .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
+                        x.DefinitionRevision == x.CronTicker.DefinitionRevision)
+            .WhereCanAcquire(_lockHolder)
+            .Where(x => x.ExecutionTime <= threshold);
+    }
+
+    private IQueryable<CronTickerOccurrenceEntity<TCronTicker>> StaleOccurrencesForQuarantine(TDbContext dbContext, DateTime now)
+        => WhereCronDefinitionIsStale(dbContext.Set<CronTickerOccurrenceEntity<TCronTicker>>(), dbContext)
+            .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey)
+            .Where(x => x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued)
+            .Where(x => x.LockHolder == null || x.LockHolder == string.Empty)
+            .Where(x => x.AcquisitionToken == null)
+            .Where(x => x.LeaseUntil == null || x.LeaseUntil <= now);
+
     public async IAsyncEnumerable<CronTickerOccurrenceEntity<TCronTicker>> QueueTimedOutCronTickerOccurrences([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // Probe both kinds of work in one read. A stale, unleased occurrence needs quarantine
+        // even before its due time. Admission and all eligibility checks still run inside the transaction.
+        using (var probe = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var now = _clock.UtcNow;
+            var overdue = OverdueCronOccurrences(probe.Context, now).Select(x => x.Id);
+            var stale = StaleOccurrencesForQuarantine(probe.Context, now).Select(x => x.Id);
+            if (!await overdue.Concat(stale).ExistsAsync(cancellationToken).ConfigureAwait(false))
+                yield break;
+        }
+
         var acquired = await ExecuteRunnableAdmissionAsync(
             new List<CronTickerOccurrenceEntity<TCronTicker>>(), async (dbContext, ct) =>
         {
             var context = dbContext.Set<CronTickerOccurrenceEntity<TCronTicker>>();
             var now = _clock.UtcNow;
-            var fallbackThreshold = now.AddSeconds(-1);  // Recover overdue work missed by normal scheduling.
             var result = new List<CronTickerOccurrenceEntity<TCronTicker>>();
 
             // Avoid compiling provider-specific navigation updates when this partition has no
@@ -2859,12 +2900,7 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
 
             // A stale revision can never be restarted under the current definition. Once it is unleased,
             // quarantine it as durable evidence instead of leaving an Idle row stranded forever.
-            await WhereCronDefinitionIsStale(context, dbContext)
-                .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey)
-                .Where(x => x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued)
-                .Where(x => x.LockHolder == null || x.LockHolder == string.Empty)
-                .Where(x => x.AcquisitionToken == null)
-                .Where(x => x.LeaseUntil == null || x.LeaseUntil <= now)
+            await StaleOccurrencesForQuarantine(dbContext, now)
                 .ExecuteUpdateAsync(setter => setter
                     .SetProperty(x => x.Status, TickerStatus.Skipped)
                     .SetProperty(x => x.SkippedReason,
@@ -2873,14 +2909,8 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
                     .SetProperty(x => x.UpdatedAt, now), ct)
                 .ConfigureAwait(false);
 
-            var cronTickersToUpdate = await context
-                .AsNoTracking()
+            var cronTickersToUpdate = await OverdueCronOccurrences(dbContext, now)
                 .Include(x => x.CronTicker)
-                .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
-                            x.DefinitionRevision == x.CronTicker.DefinitionRevision)
-                .Where(x => x.Status == TickerStatus.Idle || x.Status == TickerStatus.Queued)
-                .WhereCanAcquire(_lockHolder)
-                .Where(x => x.ExecutionTime <= fallbackThreshold)
                 .Select(MappingExtensions.ForQueueCronTickerOccurrence<CronTickerOccurrenceEntity<TCronTicker>, TCronTicker>())
                 .OrderBy(x => x.ExecutionTime).ThenBy(x => x.Id).Take(_schedulerOptions.FallbackBatchSize)
                     .ToArrayAsync(ct).ConfigureAwait(false);
