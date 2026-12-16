@@ -27,6 +27,20 @@ public sealed class PaidCertificateTermTests
         Assert.Equal(expiresAt, state.ExpiresAt);
     }
 
+    [Theory]
+    [InlineData("6.x", (int)LicenseKind.Full, TickerQLicenseStatus.Active)]
+    [InlineData("5.x", (int)LicenseKind.Full, TickerQLicenseStatus.Invalid)]
+    [InlineData("6.x", (int)LicenseKind.Evaluation, TickerQLicenseStatus.Invalid)]
+    public void Schema_v5_requires_full_paid_scope_on_the_6x_line(string anchor, int kind, TickerQLicenseStatus expected)
+    {
+        var payload = PaidPayload(TermStart, TermStart.AddYears(1));
+        payload.SchemaVersion = 5;
+        payload.AnchoredMinorLine = anchor;
+        payload.LicenseKind = (LicenseKind)kind;
+
+        Assert.Equal(expected, ReadSigned(payload, TermStart.AddDays(1)).Status);
+    }
+
     [Fact]
     public void Reissued_paid_certificate_uses_signed_expiry_without_extending_coverage()
     {
