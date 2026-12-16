@@ -393,7 +393,8 @@ internal class TickerQSchedulerBackgroundService : TickerQBackgroundService, ITi
                 _nextFailureWarning = DateTime.UtcNow.AddMinutes(1);
                 _logger.LogWarning(ex, "TickerQ scheduler cycle failed; retrying. Repeated failures are logged at most once per minute");
             }
-            NotifySafely(ex.ToString(), CoreNotifyActionType.NotifyHostExceptionMessage);
+            NotifySafely("The scheduler cycle failed and will retry. Check the server logs for details.",
+                CoreNotifyActionType.NotifyHostExceptionMessage);
         }
 
         try

@@ -8,6 +8,9 @@ namespace TickerQ.Dashboard.Hubs
 {
     public class TickerQNotificationHub : Hub
     {
+        // Cron subscriptions use GUIDs, so clients cannot request this group through JoinGroup.
+        internal const string DashboardGroup = "tickerq-dashboard";
+
         private readonly ILogger<TickerQNotificationHub> _logger;
         private readonly IAuthService _authService;
         private readonly Infrastructure.Metrics.ITickerQDashboardMetrics _metrics;
@@ -37,6 +40,8 @@ namespace TickerQ.Dashboard.Hubs
                 Context.Abort();
                 return;
             }
+
+            await Groups.AddToGroupAsync(connectionId, DashboardGroup, Context.ConnectionAborted);
 
             _logger.LogInformation("SignalR connection established: {ConnectionId} - User: {Username}", 
                 connectionId, authResult.Username);
