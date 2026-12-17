@@ -656,127 +656,122 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
         return MutateActivationStateAsync(scope.ScopeKey, targetEpoch, null, ActivationMutation.Commit, cancellationToken);
     }
 
-    private async Task<ActivationEpochState> MutateActivationStateAsync(
+    private Task<ActivationEpochState> MutateActivationStateAsync(
         string scopeKey, long targetEpoch, string checkpoint, ActivationMutation mutation,
         CancellationToken cancellationToken, string manifest = null)
     {
-        const int maxAttempts = 16;
-        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        // A provider retry re-reads the durable epoch and checkpoint in a fresh transaction.
+        // If an earlier commit succeeded, the state transitions below are idempotent.
+        return ExecuteMutationTransactionWithRetriesAsync(async (beginCommit, ct) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
+            using var session = await CreateDbContextAsync(ct).ConfigureAwait(false);
+            var context = session.Context;
+            await using var transaction = await context.Database
+                .BeginTransactionAsync(IsolationLevel.Serializable, ct).ConfigureAwait(false);
+            var metadata = await context.Set<TickerQStoreMetadata>().AsNoTracking()
+                .SingleOrDefaultAsync(
+                    x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.Id == scopeKey,
+                    ct)
+                .ConfigureAwait(false);
+
+            if (metadata == null)
             {
-                using var session = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-                var context = session.Context;
-                await using var transaction = await context.Database
-                    .BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
-                var metadata = await context.Set<TickerQStoreMetadata>().AsNoTracking()
-                    .SingleOrDefaultAsync(
-                        x => x.ApplicationNamespaceKey == _runtimePartitionKey && x.Id == scopeKey,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (metadata == null)
+                if (mutation != ActivationMutation.Begin)
                 {
-                    if (mutation != ActivationMutation.Begin)
-                    {
-                        await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                        return ActivationEpochState.PreEpoch;
-                    }
-
-                    metadata = new TickerQStoreMetadata
-                    {
-                        ApplicationNamespaceKey = _runtimePartitionKey,
-                        Id = scopeKey,
-                        ActivationEpoch = targetEpoch,
-                        ActivationPhase = ActivationEpochPhase.Activating,
-                        ActivationManifest = manifest,
-                        Version = 1,
-                        UpdatedAtUtc = _clock.UtcNow
-                    };
-                    context.Add(metadata);
-                    await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    beginCommit();
                     await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                    return ToActivationState(metadata);
+                    return ActivationEpochState.PreEpoch;
                 }
 
-                var shouldUpdate = false;
-                long nextEpoch = metadata.ActivationEpoch;
-                var nextPhase = metadata.ActivationPhase;
-                string nextCheckpoint = metadata.ActivationCheckpoint;
-                var nextManifest = metadata.ActivationManifest;
-                var nextManifestHistory = metadata.ActivationManifestHistory;
-                switch (mutation)
+                metadata = new TickerQStoreMetadata
                 {
-                    case ActivationMutation.Begin when targetEpoch > metadata.ActivationEpoch ||
-                                                       (targetEpoch == metadata.ActivationEpoch &&
-                                                        metadata.ActivationPhase == ActivationEpochPhase.Pending):
-                        shouldUpdate = true;
-                        nextEpoch = targetEpoch;
-                        nextPhase = ActivationEpochPhase.Activating;
-                        if (targetEpoch > metadata.ActivationEpoch) nextCheckpoint = null;
-                        nextManifest = manifest;
-                        nextManifestHistory = ActivationManifests.JoinHistory(ActivationManifests.Advance(
-                            metadata.ActivationManifest,
-                            ActivationManifests.SplitHistory(metadata.ActivationManifestHistory), manifest));
-                        break;
-                    case ActivationMutation.Checkpoint when targetEpoch == metadata.ActivationEpoch &&
-                                                            metadata.ActivationPhase == ActivationEpochPhase.Activating &&
-                                                            CanAdvanceCheckpoint(metadata.ActivationCheckpoint, checkpoint):
-                        shouldUpdate = true;
-                        nextCheckpoint = checkpoint;
-                        break;
-                    case ActivationMutation.Commit when targetEpoch == metadata.ActivationEpoch &&
-                                                        metadata.ActivationPhase == ActivationEpochPhase.Activating:
-                        shouldUpdate = true;
-                        nextPhase = ActivationEpochPhase.Activated;
-                        break;
-                }
-
-                if (!shouldUpdate)
+                    ApplicationNamespaceKey = _runtimePartitionKey,
+                    Id = scopeKey,
+                    ActivationEpoch = targetEpoch,
+                    ActivationPhase = ActivationEpochPhase.Activating,
+                    ActivationManifest = manifest,
+                    Version = 1,
+                    UpdatedAtUtc = _clock.UtcNow
+                };
+                context.Add(metadata);
+                try
                 {
-                    await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                    return ToActivationState(metadata);
+                    await context.SaveChangesAsync(ct).ConfigureAwait(false);
                 }
-
-                var affected = await context.Set<TickerQStoreMetadata>()
-                    .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
-                                x.Id == scopeKey && x.Version == metadata.Version)
-                    .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(x => x.ActivationEpoch, nextEpoch)
-                        .SetProperty(x => x.ActivationPhase, nextPhase)
-                        .SetProperty(x => x.ActivationCheckpoint, nextCheckpoint)
-                        .SetProperty(x => x.ActivationManifest, nextManifest)
-                        .SetProperty(x => x.ActivationManifestHistory, nextManifestHistory)
-                        .SetProperty(x => x.Version, metadata.Version + 1)
-                        .SetProperty(x => x.UpdatedAtUtc, _clock.UtcNow), cancellationToken)
-                    .ConfigureAwait(false);
-                if (affected != 1)
+                catch (DbUpdateException ex) when (RelationalTransactionConflicts.IsUniqueViolation(ex))
                 {
-                    await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                    continue;
+                    throw new DbUpdateConcurrencyException("Another scheduler created the activation row.", ex);
                 }
-
-                metadata.ActivationEpoch = nextEpoch;
-                metadata.ActivationPhase = nextPhase;
-                metadata.ActivationCheckpoint = nextCheckpoint;
-                metadata.ActivationManifest = nextManifest;
-                metadata.ActivationManifestHistory = nextManifestHistory;
-                metadata.Version++;
+                beginCommit();
                 await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return ToActivationState(metadata);
             }
-            catch (DbUpdateConcurrencyException) when (attempt + 1 < maxAttempts) { }
-            catch (DbUpdateException) when (attempt + 1 < maxAttempts) { }
-            // Replicas starting together race for the first activation row; PostgreSQL reports the loser
-            // as a serialization failure wrapped by the provider's execution strategy.
-            catch (Exception ex) when (attempt + 1 < maxAttempts && RelationalTransactionConflicts.IsConflictInChain(ex)) { }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(50, attempt + 1)), cancellationToken)
+            var shouldUpdate = false;
+            long nextEpoch = metadata.ActivationEpoch;
+            var nextPhase = metadata.ActivationPhase;
+            string nextCheckpoint = metadata.ActivationCheckpoint;
+            var nextManifest = metadata.ActivationManifest;
+            var nextManifestHistory = metadata.ActivationManifestHistory;
+            switch (mutation)
+            {
+                case ActivationMutation.Begin when targetEpoch > metadata.ActivationEpoch ||
+                                                   (targetEpoch == metadata.ActivationEpoch &&
+                                                    metadata.ActivationPhase == ActivationEpochPhase.Pending):
+                    shouldUpdate = true;
+                    nextEpoch = targetEpoch;
+                    nextPhase = ActivationEpochPhase.Activating;
+                    if (targetEpoch > metadata.ActivationEpoch) nextCheckpoint = null;
+                    nextManifest = manifest;
+                    nextManifestHistory = ActivationManifests.JoinHistory(ActivationManifests.Advance(
+                        metadata.ActivationManifest,
+                        ActivationManifests.SplitHistory(metadata.ActivationManifestHistory), manifest));
+                    break;
+                case ActivationMutation.Checkpoint when targetEpoch == metadata.ActivationEpoch &&
+                                                        metadata.ActivationPhase == ActivationEpochPhase.Activating &&
+                                                        CanAdvanceCheckpoint(metadata.ActivationCheckpoint, checkpoint):
+                    shouldUpdate = true;
+                    nextCheckpoint = checkpoint;
+                    break;
+                case ActivationMutation.Commit when targetEpoch == metadata.ActivationEpoch &&
+                                                    metadata.ActivationPhase == ActivationEpochPhase.Activating:
+                    shouldUpdate = true;
+                    nextPhase = ActivationEpochPhase.Activated;
+                    break;
+            }
+
+            if (!shouldUpdate)
+            {
+                beginCommit();
+                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return ToActivationState(metadata);
+            }
+
+            var affected = await context.Set<TickerQStoreMetadata>()
+                .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
+                            x.Id == scopeKey && x.Version == metadata.Version)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.ActivationEpoch, nextEpoch)
+                    .SetProperty(x => x.ActivationPhase, nextPhase)
+                    .SetProperty(x => x.ActivationCheckpoint, nextCheckpoint)
+                    .SetProperty(x => x.ActivationManifest, nextManifest)
+                    .SetProperty(x => x.ActivationManifestHistory, nextManifestHistory)
+                    .SetProperty(x => x.Version, metadata.Version + 1)
+                    .SetProperty(x => x.UpdatedAtUtc, _clock.UtcNow), ct)
                 .ConfigureAwait(false);
-        }
+            if (affected != 1)
+                throw new DbUpdateConcurrencyException("The activation row changed during reconciliation.");
 
-        throw new InvalidOperationException("TickerQ activation metadata did not converge after repeated optimistic-concurrency retries.");
+            metadata.ActivationEpoch = nextEpoch;
+            metadata.ActivationPhase = nextPhase;
+            metadata.ActivationCheckpoint = nextCheckpoint;
+            metadata.ActivationManifest = nextManifest;
+            metadata.ActivationManifestHistory = nextManifestHistory;
+            metadata.Version++;
+            beginCommit();
+            await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            return ToActivationState(metadata);
+        }, cancellationToken);
     }
 
     private static bool CanAdvanceCheckpoint(string current, string requested)
@@ -1677,69 +1672,58 @@ internal abstract partial class BasePersistenceProvider<TDbContext, TTimeTicker,
     private async Task<int> UpdateTimeTickerInNewSessionAsync(
         InternalFunctionContext functionContext, CancellationToken cancellationToken)
     {
-        using var session = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        return await UpdateTimeTickerCore(functionContext, session.Context, cancellationToken).ConfigureAwait(false);
+        if (functionContext.ParentId == null)
+        {
+            using var session = await CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+            return await UpdateTimeTickerCore(functionContext, session.Context, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Keep the root generation lock and child update together on every provider retry.
+        // The runnable admission path already supplies its own transaction.
+        return await ExecuteMutationTransactionWithRetriesAsync(async (beginCommit, ct) =>
+        {
+            using var session = await CreateDbContextAsync(ct).ConfigureAwait(false);
+            var context = session.Context;
+            await using var transaction = await context.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            var affected = await UpdateTimeTickerCore(functionContext, context, ct).ConfigureAwait(false);
+            beginCommit();
+            await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            return affected;
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<int> UpdateTimeTickerCore(
         InternalFunctionContext functionContexts, TDbContext dbContext, CancellationToken cancellationToken)
     {
         var now = _clock.UtcNow;
+        if (functionContexts.ParentId != null &&
+            !await LockCurrentChainGenerationAsync(
+                dbContext, functionContexts, cancellationToken).ConfigureAwait(false))
+            return 0;
 
-        // Child mutations and root generation changes use the same root-first lock order.
-        // Own a transaction only when the caller/context does not already have one.
-        // This keeps the root CAS lock alive through the child update without committing
-        // or rolling back transaction state owned by an ambient caller.
-        var ownsTransaction = functionContexts.ParentId != null &&
-                              dbContext.Database.CurrentTransaction == null;
-        await using var transaction = ownsTransaction
-            ? await dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
-            : null;
+        var query = dbContext.Set<TTimeTicker>()
+            .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
+                        x.Status != TickerStatus.Cancelled &&
+                        x.Id == functionContexts.TickerId);
 
-        try
-        {
-            if (functionContexts.ParentId != null &&
-                !await LockCurrentChainGenerationAsync(
-                    dbContext, functionContexts, cancellationToken).ConfigureAwait(false))
-            {
-                if (transaction != null)
-                    await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return 0;
-            }
+        query = ApplyTimeTickerGenerationFence(query, functionContexts);
 
-            var query = dbContext.Set<TTimeTicker>()
-                .Where(x => x.ApplicationNamespaceKey == _runtimePartitionKey &&
-                            x.Status != TickerStatus.Cancelled &&
-                            x.Id == functionContexts.TickerId);
+        // Fencing: a terminal write from this node must not overwrite a row the
+        // stale watchdog already recovered (lock cleared / re-acquired elsewhere).
+        // Roots use acquisition ownership below; children are serialized above by
+        // the authoritative root generation CAS.
+        var writesRootIdle = functionContexts.ParentId == null &&
+                             functionContexts.IsPropertyTracked(nameof(InternalFunctionContext.Status)) &&
+                             functionContexts.Status == TickerStatus.Idle;
+        if ((IsFencedTerminalWrite(functionContexts) && functionContexts.ParentId == null) || writesRootIdle)
+            query = functionContexts.AcquisitionToken.HasValue
+                ? query.Where(x => x.ParentId == null && x.LockHolder == _lockHolder &&
+                                   x.AcquisitionToken == functionContexts.AcquisitionToken)
+                : query.Where(_ => false);
 
-            query = ApplyTimeTickerGenerationFence(query, functionContexts);
-
-            // Fencing: a terminal write from this node must not overwrite a row the
-            // stale watchdog already recovered (lock cleared / re-acquired elsewhere).
-            // Roots use acquisition ownership below; children are serialized above by
-            // the authoritative root generation CAS.
-            var writesRootIdle = functionContexts.ParentId == null &&
-                                 functionContexts.IsPropertyTracked(nameof(InternalFunctionContext.Status)) &&
-                                 functionContexts.Status == TickerStatus.Idle;
-            if ((IsFencedTerminalWrite(functionContexts) && functionContexts.ParentId == null) || writesRootIdle)
-                query = functionContexts.AcquisitionToken.HasValue
-                    ? query.Where(x => x.ParentId == null && x.LockHolder == _lockHolder &&
-                                       x.AcquisitionToken == functionContexts.AcquisitionToken)
-                    : query.Where(_ => false);
-
-            var affected = await query.ExecuteTickerUpdateAsync(
-                setter => setter.UpdateTimeTicker<TTimeTicker>(
-                    functionContexts, now, NextLeaseUntil(now)), cancellationToken).ConfigureAwait(false);
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return affected;
-        }
-        catch
-        {
-            if (transaction != null)
-                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
+        return await query.ExecuteTickerUpdateAsync(
+            setter => setter.UpdateTimeTicker<TTimeTicker>(
+                functionContexts, now, NextLeaseUntil(now)), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> LockCurrentChainGenerationAsync(

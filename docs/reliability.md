@@ -82,6 +82,13 @@ overdue work independently of that interval. Acquisition checks prevent the two
 paths from restarting an already-running occurrence or taking work owned by another
 live node. Store failures in fallback recovery are logged before retrying.
 
+An EF Core scheduler can sleep while another process adds work to the same store.
+During a long wait, the cluster control loop checks for the earliest unclaimed time
+ticker in the same application namespace. This read runs at most once per second,
+or less often if `MinPollingInterval` is longer. It reads only a timestamp and wakes
+normal acquisition when work is due soon. The existing ownership checks decide
+which node runs each job. Nodes can share a burst without guaranteeing an equal split.
+
 By default this recovers existing occurrences once and does not create cron slots missed while the
 application was offline. A ticker can instead bound how late persisted work may start with
 `WhenMissed(MissedExecutionPolicy.SkipAfter(...))`. Time-chain expiry settles the complete graph as
@@ -111,6 +118,20 @@ Stopping the queue or invalidating execution permission releases unstarted acqui
 Cancelling a job before execution marks it and its unfinished descendants `Cancelled`;
 it does not invoke a handler or materialize a new cron chain. Running jobs retain their
 normal cooperative cancellation behavior.
+
+## EF Core transaction retries
+
+TickerQ uses the configured EF Core execution strategy for startup activation,
+store data migrations and child-job updates. SQL Server applications can keep
+`EnableRetryOnFailure()` enabled. Each retry starts with a fresh context and
+transaction. A migration and its checkpoint commit together. If your application
+owns a transaction that includes staged jobs, retry the whole business transaction
+through your application's execution strategy.
+
+When a dashboard query encounters a deadlock or serialization conflict, TickerQ
+can retry the read up to twice with a short randomized delay. It skips these retries
+inside an ambient transaction or after EF reports that it exhausted its retry limit.
+Reading the dashboard never re-executes the job.
 
 ## Lease fencing
 

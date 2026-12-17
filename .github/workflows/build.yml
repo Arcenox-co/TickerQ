@@ -188,7 +188,7 @@ jobs:
       - name: Verify EF concurrent seeding and transactional scheduling
         env:
           TICKERQ_POSTGRES_RACE_TESTS: "1"
-        run: dotnet test tests/TickerQ.EntityFrameworkCore.Tests/ --configuration Release --no-build --filter 'FullyQualifiedName~EfCorePostgreSqlCronSeedingTests|FullyQualifiedName~EfTransactionalSchedulingTests.PostgreSql' $LINE
+        run: dotnet test tests/TickerQ.EntityFrameworkCore.Tests/ --configuration Release --no-build --filter 'FullyQualifiedName~EfCorePostgreSqlCronSeedingTests|FullyQualifiedName~EfTransactionalSchedulingTests.PostgreSql|FullyQualifiedName~PostgreSqlRuntimeFlowTests.IdleNode_DiscoversEarlierWork' $LINE
 
       - name: Pack other projects
         run: |

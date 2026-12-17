@@ -56,12 +56,17 @@ public class SqlServerRuntimeTests
         await EfGraphMutationContentionContract.ConcurrentFirstWritersAndAcquirersAsync(options);
     }
 
-    [SqlServerFact]
-    public async Task ActivationMetadata_PersistsCompleteRuntimeKey()
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActivationMetadata_PersistsCompleteRuntimeKey(bool enableRetries)
     {
         await using var database = new SqlServerTestDatabase();
         var options = new DbContextOptionsBuilder<TestTickerQDbContext>()
-            .UseSqlServer(database.ConnectionString).Options;
+            .UseSqlServer(database.ConnectionString, sql =>
+            {
+                if (enableRetries) sql.EnableRetryOnFailure();
+            }).Options;
         await StoreMetadataActivationContract.VerifyAsync(options);
     }
 

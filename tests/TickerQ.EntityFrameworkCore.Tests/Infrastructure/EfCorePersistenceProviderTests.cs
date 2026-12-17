@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 using NSubstitute;
@@ -183,6 +184,31 @@ public class EfCorePersistenceProviderTests : IAsyncLifetime
                 .CountAsync(x => x.ParentId == null && x.Status == TickerStatus.Idle));
         }
         Assert.Equal(5, seen.Count);
+    }
+
+    [Fact]
+    public async Task Wakeup_probe_only_reports_unclaimed_roots_in_the_current_partition_and_window()
+    {
+        var probe = (ITimeTickerWakeupProbe)_provider;
+        var foreign = CreateTimeTicker(executionTime: _fixedNow);
+        foreign.ApplicationNamespaceKey = "different-application";
+        var completed = CreateTimeTicker(executionTime: _fixedNow, status: TickerStatus.Done);
+        var child = CreateTimeTicker(executionTime: _fixedNow);
+        child.ParentId = completed.Id;
+        var ready = CreateTimeTicker(executionTime: _fixedNow.AddSeconds(1));
+        await SeedTimeTickers(foreign, completed, child, ready,
+            CreateTimeTicker(executionTime: _fixedNow, status: TickerStatus.Queued,
+                lockHolder: "peer", lockedAt: _fixedNow),
+            CreateTimeTicker(executionTime: _fixedNow.AddMinutes(1)));
+
+        Assert.Null(await probe.FindUnclaimedTimeTickerAsync(_fixedNow, CancellationToken.None));
+        Assert.Equal(ready.ExecutionTime,
+            await probe.FindUnclaimedTimeTickerAsync(_fixedNow.AddSeconds(1), CancellationToken.None));
+        using var verify = CreateVerifyContext();
+        var row = await verify.Set<TimeTickerEntity>().SingleAsync(x => x.Id == ready.Id);
+        Assert.Equal(TickerStatus.Idle, row.Status);
+        Assert.Null(row.LockHolder);
+        Assert.Null(row.AcquisitionToken);
     }
 
     [Fact]
@@ -3032,9 +3058,18 @@ public class EfCorePersistenceProviderTests : IAsyncLifetime
         Assert.Equal("cron overlap skip", persisted.SkippedReason);
     }
 
-    [Fact]
-    public async Task UpdateTimeTicker_ChildInProgress_DoesNotCreateStandaloneLease()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateTimeTicker_ChildInProgress_DoesNotCreateStandaloneLease(bool retryingStrategy)
     {
+        var options = new DbContextOptionsBuilder<TestTickerQDbContext>(_options);
+        if (retryingStrategy)
+            options.ReplaceService<IExecutionStrategyFactory, RetryableAdmissionExecutionStrategyFactory>();
+        using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<TestTickerQDbContext>>(new NonPooledTestTickerQDbContextFactory(options.Options))
+            .BuildServiceProvider();
+        var provider = new TestableProvider(services, _clock, new SchedulerOptionsBuilder(), _redisContext);
         var parent = CreateTimeTicker();
         var child = CreateTimeTicker(status: TickerStatus.Idle);
         child.ParentId = parent.Id;
@@ -3054,7 +3089,7 @@ public class EfCorePersistenceProviderTests : IAsyncLifetime
             Type = TickerType.TimeTicker
         }.SetProperty(x => x.Status, TickerStatus.InProgress);
 
-        Assert.Equal(1, await _provider.UpdateTimeTicker(update, CancellationToken.None));
+        Assert.Equal(1, await provider.UpdateTimeTicker(update, CancellationToken.None));
 
         using var ctx = CreateVerifyContext();
         var persisted = await ctx.Set<TimeTickerEntity>().AsNoTracking().SingleAsync(x => x.Id == child.Id);

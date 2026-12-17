@@ -3,8 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TickerQ.DependencyInjection;
+using TickerQ.Utilities;
 using TickerQ.Utilities.Entities;
 using TickerQ.Utilities.Enums;
+using TickerQ.Utilities.Interfaces;
 using TickerQ.Utilities.Interfaces.Managers;
 
 namespace TickerQ.EntityFrameworkCore.Tests.Infrastructure.EndToEnd;
@@ -299,6 +301,39 @@ public sealed class PostgreSqlRuntimeFlowTests(PostgreSqlEndToEndServer server)
 
         // Adding the job wakes the sleeping loop; one polling interval (1s) is the most it may wait.
         Assert.True(started - added < TimeSpan.FromSeconds(3), $"The job started {(started - added).TotalMilliseconds:0} ms after it was added.");
+    }
+
+    [PostgreSqlRaceFact]
+    public async Task IdleNode_DiscoversEarlierWorkCommittedWithoutALocalNotification()
+    {
+        var function = Unique("remote");
+        var ran = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await EndToEndHost.StartAsync(await server.CreateDatabaseAsync(), new EndToEndHostOptions
+        {
+            Scheduler = scheduler => scheduler.FallbackIntervalChecker = TimeSpan.FromMinutes(5),
+            Services = services => services.MapTicker(function, (context, _) =>
+            {
+                ran.TrySetResult(context.Id);
+                return Task.CompletedTask;
+            })
+        });
+
+        // Wait for a real long sleep, rather than racing startup or relying on a fixed delay.
+        var later = Assert.Single(await AddDueAsync(host, function, 1, DateTime.UtcNow.AddHours(1)));
+        var plan = host.Services.GetRequiredService<TickerExecutionContext>();
+        await EndToEndHost.WaitUntilAsync(
+            () => Task.FromResult(plan.GetNextPlannedOccurrence() > DateTime.UtcNow.AddMinutes(30)),
+            TimeSpan.FromSeconds(10), "the scheduler to plan its distant wakeup");
+
+        // Write through the store only, as seen by a different process sharing the database.
+        var store = host.Services.GetRequiredService<ITickerPersistenceProvider<TimeTickerEntity, CronTickerEntity>>();
+        var earlier = new TimeTickerEntity { Function = function, ExecutionTime = DateTime.UtcNow };
+        await store.AddTimeTickers([earlier]);
+        Assert.Equal(earlier.Id, await ran.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        await WaitForStatusAsync(host, [earlier.Id], Succeeded);
+        var pending = Assert.Single(await RowsAsync(host, [later]));
+        Assert.Equal(TickerStatus.Idle, pending.Status);
+        Assert.Null(pending.LockHolder);
     }
 
     private static string Unique(string name) => $"e2e.{name}.{Guid.NewGuid():N}";

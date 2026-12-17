@@ -16,6 +16,63 @@ namespace TickerQ.EntityFrameworkCore.Tests.Infrastructure;
 
 public sealed class EfDashboardMetadataTests
 {
+    [Theory]
+    [InlineData(1205, 1, 2)]
+    [InlineData(1205, 10, 3)]
+    [InlineData(208, 1, 1)]
+    public async Task Chain_reads_retry_deadlocks_only_and_use_a_fresh_context(
+        int error, int failures, int expectedAttempts)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var fault = new ChainReadFault(error, failures);
+        var options = new DbContextOptionsBuilder<TestTickerQDbContext>()
+            .UseSqlite(connection).AddInterceptors(fault).Options;
+        await using var db = new TestTickerQDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<TestTickerQDbContext>>(new NonPooledTestTickerQDbContextFactory(options))
+            .BuildServiceProvider();
+        var clock = Substitute.For<ITickerClock>();
+        clock.UtcNow.Returns(_ => DateTime.UtcNow);
+        var provider = new TestableProvider(services, clock, new SchedulerOptionsBuilder(), Substitute.For<ITickerQRedisContext>());
+        var root = new TimeTickerEntity { Function = "root", ExecutionTime = DateTime.UtcNow,
+            Children = [new TimeTickerEntity { Function = "child" }] };
+        await provider.AddTimeTickers([root], CancellationToken.None);
+        var dashboard = new TickerDashboardDataService<TimeTickerEntity, CronTickerEntity>(provider);
+        fault.Enabled = true;
+        if (failures < expectedAttempts)
+        {
+            var chain = await dashboard.GetTimeTickerChainAsync(root.Id);
+            Assert.Equal(new[] { "root", "child" }, chain.Select(x => x.FunctionName));
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<FakeDrivers.SqlException>(
+                () => dashboard.GetTimeTickerChainAsync(root.Id));
+            Assert.Equal(error, exception.Number);
+        }
+        Assert.Equal(expectedAttempts, fault.Attempts.Count);
+        Assert.Equal(expectedAttempts, fault.Attempts.Distinct().Count());
+    }
+
+    private sealed class ChainReadFault(int error, int failures) : DbCommandInterceptor
+    {
+        public bool Enabled { get; set; }
+        public List<Guid> Attempts { get; } = [];
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("\"ParentId\" IS NOT NULL"))
+            {
+                Attempts.Add(eventData.Context!.ContextId.InstanceId);
+                if (Attempts.Count <= failures) throw new FakeDrivers.SqlException(error);
+                Enabled = false;
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+
     [Fact]
     public async Task List_filters_counts_and_chain_summaries_do_not_select_payload_columns()
     {
